@@ -17,6 +17,7 @@
 // Env: FARGA_URL, FARGA_AUTH_TOKEN, FARGA_PROJECT (default "nervi"),
 //      SIGNAL_SOURCE (default "nervi-stream-provision"), STREAM_NAME,
 //      STATUS_FILE (default /status/result).
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -66,6 +67,8 @@ export async function run(env = process.env, fetchImpl = fetch, readStatus = (p)
   return result === 'created' || result === 'updated' ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Resolve symlinks before comparing: ConfigMap volumes are symlinks, which Node resolves for
+// import.meta.url but not for process.argv[1] — without this the script silently did nothing (#54).
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   process.exit(await run());
 }
