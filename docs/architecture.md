@@ -93,21 +93,14 @@ Subscribe uses **durable** pull consumers: `consumer_name` is a required argumen
 identifies the consumer across calls. A new consumer name starts from the stream head;
 the same name resumes from where it last acked.
 
-### Rust (`nervi-server/`) — built and CI-tested, not deployed
+### Rust (`nervi-core`)
 
-A Rust implementation (`axum`-based HTTP server, JSON-RPC 2.0 over `POST /mcp`) that
-wraps `nervi-core`. It exposes `nervi_publish` and `nervi_subscribe` using the same tool
-names as the TypeScript server. Built and linted by `cargo clippy` in CI as part of the
-workspace (`cargo test --workspace`), but there is no Docker image job for it in CI and
-it is not referenced in the Helm chart.
+`nervi-core` is a client library only (the former Rust MCP server, `nervi-server`, was removed in #14). Downstream repos (Corrier, Charradissa, Caissa) use `NerviClient` via Cargo path dependencies, so its public API is kept stable.
 
 Subscribe in `nervi-core` uses **ephemeral** consumers (fresh consumer per call, no
 durable cursor). This is the primary behavioural difference from the deployed TypeScript
 implementation: ephemerals see only messages published after the call; durable consumers
-maintain a cursor.
-
-`nervi-server` is available for future use if a Rust-native deployment path is wanted,
-but the canonical in-cluster server is `nervi-mcp` (TypeScript).
+maintain a cursor. The canonical in-cluster server is `nervi-mcp` (TypeScript).
 
 ## The SRE log watcher (N-5)
 
