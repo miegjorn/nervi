@@ -204,4 +204,6 @@ export interface ReceivedMessage {
 export interface SignalBus {
   publish(subject: string, payload: string, qualifier: Qualifier, msgId?: string): Promise<PublishResult>;
   fetch(subject: string, consumerName: string, maxMessages: number): Promise<ReceivedMessage[]>;
+  /** Optional liveness probe: false once the underlying connection is permanently closed. */
+  isHealthy?(): boolean;
 }

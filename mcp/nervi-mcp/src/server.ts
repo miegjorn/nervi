@@ -100,6 +100,14 @@ export function buildServer(bus: SignalBus): McpServer {
   return server;
 }
 
+/** /health payload: 503 when the NATS connection is permanently closed so the liveness probe restarts the pod. */
+export function healthResponse(bus: SignalBus): { status: number; body: { status: string } } {
+  if (bus.isHealthy && !bus.isHealthy()) {
+    return { status: 503, body: { status: 'nats_disconnected' } };
+  }
+  return { status: 200, body: { status: 'ok' } };
+}
+
 /** Read and JSON-parse a request body. */
 function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -127,8 +135,9 @@ async function startHttp(bus: SignalBus, port: number): Promise<void> {
     const url = (req.url ?? '').split('?')[0];
 
     if (req.method === 'GET' && url === '/health') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok' }));
+      const { status, body } = healthResponse(bus);
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
       return;
     }
 
