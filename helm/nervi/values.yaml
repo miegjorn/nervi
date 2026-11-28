@@ -47,6 +47,13 @@ mcp:
     tag: latest
     pullPolicy: Always
   port: 8080
+  # Extra Service routing to the same nervi-mcp pods under the legacy name used by
+  # deploy/ and hard-coded by consumers (Guilhem, component-agents, caissa dispatch,
+  # Fondament docs): http://nervi.<ns>.svc.cluster.local:8080/mcp. Additive; set
+  # enabled=false once every consumer calls nervi-mcp. (#35)
+  serviceAlias:
+    enabled: true
+    name: nervi
   # Leave empty to derive nats://nervi-nats.<release-namespace>.svc.cluster.local:4222
   natsUrl: ""
   resources:
