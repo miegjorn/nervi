@@ -6,7 +6,6 @@
 
 imagePullSecrets:
   - name: ghcr-creds
-
 # ---------------------------------------------------------------------------
 # OCCITAN JetStream stream — provisioned idempotently by a post-install hook.
 # ---------------------------------------------------------------------------
@@ -45,7 +44,6 @@ stream:
   duplicateWindowSeconds: 3600 # 1 hour (was 120 s)
   # nats-box image used to run the natscli provisioning job.
   provisionImage: natsio/nats-box:0.18.0
-
 # ---------------------------------------------------------------------------
 # Nèrvi MCP server (nervi_publish / nervi_subscribe) — ClusterIP only.
 # ---------------------------------------------------------------------------
@@ -54,7 +52,7 @@ mcp:
   replicas: 1
   image:
     repository: ghcr.io/miegjorn/nervi-mcp
-    tag: latest # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
+    tag: sha-d7968ea # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   port: 8080
   # Extra Service routing to the same nervi-mcp pods under the legacy name used by
@@ -72,7 +70,6 @@ mcp:
       memory: 64Mi
     limits:
       memory: 128Mi
-
 # ---------------------------------------------------------------------------
 # SRE log watcher (N-5) — the first sensor (Epic 2). Streams pod logs and feeds
 # the classification stage (N-6). Read-only RBAC: get/list/watch pods + pods/log.
@@ -84,7 +81,7 @@ watcher:
   replicas: 1
   image:
     repository: ghcr.io/miegjorn/sre-watcher
-    tag: latest # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
+    tag: sha-d7968ea # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   # Pod selection. All-empty means cluster-wide, every container.
   namespaces: [] # list of namespaces to watch; empty = all namespaces
@@ -111,7 +108,6 @@ watcher:
       memory: 64Mi
     limits:
       memory: 128Mi
-
 # ---------------------------------------------------------------------------
 # Issue sync (#23) — daily CronJob publishing open GitHub issues to
 # occitan.issues.<repo> via nervi-mcp. Requires mcp.enabled.
@@ -135,7 +131,6 @@ issueSync:
       memory: 64Mi
     limits:
       memory: 128Mi
-
 # ---------------------------------------------------------------------------
 # NATS subchart. JetStream on file storage, ClusterIP only.
 # ---------------------------------------------------------------------------
