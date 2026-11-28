@@ -66,4 +66,28 @@ spec:
     - name: mcp
       port: {{ .Values.mcp.port }}
       targetPort: mcp
+{{- if .Values.mcp.serviceAlias.enabled }}
+---
+{{/*
+Additive alias (#35): deploy/ (still what ArgoCD syncs) serves this MCP under
+Service "nervi"; consumers call http://nervi.<ns>.svc.cluster.local:8080/mcp. Keep that
+name resolving after a cutover to this chart. Same selector/ports as nervi-mcp.
+Disable once every consumer uses nervi-mcp.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.mcp.serviceAlias.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nervi.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "nervi.selectorLabels" (dict "component" "nervi-mcp" "context" .) | nindent 4 }}
+  ports:
+    - name: mcp
+      port: {{ .Values.mcp.port }}
+      targetPort: mcp
+{{- end }}
 {{- end }}
