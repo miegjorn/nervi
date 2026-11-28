@@ -153,7 +153,10 @@ nats:
         enabled: true
         pvc:
           enabled: true
-          size: 1Gi
+          # Must match the live deploy/ value (10Gi): StatefulSet volumeClaimTemplates are
+          # immutable, so a different size here makes an in-place sync fail (#43). With no
+          # stream byte cap (#34) this PVC is the effective storage bound.
+          size: 10Gi
       memoryStore:
         enabled: false
   # ClusterIP (default). Only the core 4222 client port is needed intra-cluster.
