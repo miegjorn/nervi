@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { ValidationError, type Qualifier, type ReceivedMessage, type SignalBus } from '../src/core.js';
-import { handlePublish, handleSubscribe } from '../src/handlers.js';
+import { ValidationError, type ConsumerLag, type Qualifier, type ReceivedMessage, type SignalBus } from '../src/core.js';
+import { handleDispatchLag, handlePublish, handleSubscribe } from '../src/handlers.js';
 
 /** Records every publish and replays canned fetch results. */
 class FakeBus implements SignalBus {
   published: Array<{ subject: string; payload: string; qualifier: Qualifier; msgId?: string }> = [];
   fetched: Array<{ subject: string; consumerName: string; maxMessages: number }> = [];
   fetchResult: ReceivedMessage[] = [];
+  lagResult: ConsumerLag[] = [];
+  lagQueried: string[] = [];
 
   async publish(subject: string, payload: string, qualifier: Qualifier, msgId?: string) {
     this.published.push({ subject, payload, qualifier, msgId });
@@ -16,6 +18,11 @@ class FakeBus implements SignalBus {
   async fetch(subject: string, consumerName: string, maxMessages: number) {
     this.fetched.push({ subject, consumerName, maxMessages });
     return this.fetchResult;
+  }
+
+  async consumerLag(subject: string) {
+    this.lagQueried.push(subject);
+    return this.lagResult;
   }
 }
 
@@ -141,5 +148,47 @@ describe('handleSubscribe', () => {
       handleSubscribe(bus, { subject: 'occitan.ops.sre.alerts', consumer_name: 'bad.name' }),
     ).rejects.toThrow(ValidationError);
     expect(bus.fetched).toHaveLength(0);
+  });
+});
+
+describe('handleDispatchLag', () => {
+  const lag = (over: Partial<ConsumerLag>): ConsumerLag => ({
+    consumer: 'caissa-dispatch',
+    filter_subject: 'occitan.dispatch.caissa',
+    num_pending: 0,
+    num_ack_pending: 0,
+    num_redelivered: 0,
+    last_delivered: null,
+    last_acked: null,
+    ...over,
+  });
+
+  it('queries occitan.dispatch.<component> and sums lag across consumers', async () => {
+    const bus = new FakeBus();
+    bus.lagResult = [
+      lag({ consumer: 'a', num_pending: 2, num_ack_pending: 1, last_acked: '2026-11-28T10:00:00.000Z' }),
+      lag({ consumer: 'b', num_pending: 3, num_ack_pending: 0, last_acked: '2026-11-28T12:00:00.000Z' }),
+    ];
+    const body = parse(await handleDispatchLag(bus, { component: 'caissa' }));
+    expect(bus.lagQueried).toEqual(['occitan.dispatch.caissa']);
+    expect(body).toMatchObject({
+      component: 'caissa',
+      subject: 'occitan.dispatch.caissa',
+      total_pending: 5,
+      total_ack_pending: 1,
+      last_acked: '2026-11-28T12:00:00.000Z',
+    });
+    expect(body.consumers).toHaveLength(2);
+    expect(body.verifiable).toBe(true);
+  });
+
+  it('flags delivery as unverifiable when no consumer is bound to the subject', async () => {
+    const body = parse(await handleDispatchLag(new FakeBus(), { component: 'caissa' }));
+    expect(body).toMatchObject({ consumers: [], total_pending: 0, last_acked: null, verifiable: false });
+    expect(body.note).toMatch(/no durable consumer/i);
+  });
+
+  it.each([undefined, '', 'Caissa', 'a.b', 'a b', 'a>', '../x'])('rejects invalid component %j', async (component) => {
+    await expect(handleDispatchLag(new FakeBus(), { component })).rejects.toBeInstanceOf(ValidationError);
   });
 });

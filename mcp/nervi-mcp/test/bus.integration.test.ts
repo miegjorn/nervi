@@ -315,3 +315,55 @@ describe('N-4 integration: SRE sensor → occitan.ops.sre.alerts → consumer', 
     expect(messages).toHaveLength(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// #21: dispatch delivery lag
+// ---------------------------------------------------------------------------
+
+describe('#21 integration: consumerLag on occitan.dispatch.<component>', () => {
+  const SUBJECT = 'occitan.dispatch.lagtest';
+  const CONSUMER = 'lagtest-dispatch';
+  let nc: NatsConnection;
+  let jsm: JetStreamManager;
+  let bus: NatsBus;
+
+  beforeAll(async () => {
+    nc = await connect({ servers: NATS_URL, name: 'nervi-lag-test' });
+    jsm = await nc.jetstreamManager();
+    await ensureStream(jsm);
+    await deleteConsumer(jsm, CONSUMER);
+    bus = await NatsBus.connect(NATS_URL);
+  });
+
+  afterAll(async () => {
+    await deleteConsumer(jsm, CONSUMER);
+    await bus.close();
+    await nc.drain();
+  });
+
+  it('reports no consumers before one exists', async () => {
+    expect(await bus.consumerLag(SUBJECT)).toEqual([]);
+  });
+
+  it('reports pending, then ack-cleared lag with ISO timestamps', async () => {
+    await bus.publish(SUBJECT, 'one', 'info');
+    await bus.publish(SUBJECT, 'two', 'info');
+    await jsm.consumers.add(STREAM_NAME, { durable_name: CONSUMER, ack_policy: AckPolicy.Explicit, filter_subject: SUBJECT });
+
+    const before = (await bus.consumerLag(SUBJECT)).find((c) => c.consumer === CONSUMER)!;
+    expect(before.num_pending).toBe(2);
+    expect(before.num_ack_pending).toBe(0);
+    expect(before.last_acked).toBeNull();
+
+    const got = await bus.fetch(SUBJECT, CONSUMER, 10); // fetch acks
+    expect(got).toHaveLength(2);
+    await new Promise((r) => setTimeout(r, 200));
+
+    const after = (await bus.consumerLag(SUBJECT)).find((c) => c.consumer === CONSUMER)!;
+    expect(after.num_pending).toBe(0);
+    expect(after.num_ack_pending).toBe(0);
+    expect(after.last_delivered).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(after.last_acked).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(Math.abs(Date.now() - Date.parse(after.last_acked!))).toBeLessThan(60_000);
+  });
+});
