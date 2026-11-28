@@ -142,6 +142,12 @@ jobs:
           echo "stream.json OK:"; jq -c . /tmp/stream.json
       - name: Render with the SRE watcher enabled
         run: helm template nervi helm/nervi -n nervi --set watcher.enabled=true > /dev/null
+      - name: Render with issue-sync and the stream Farga signal enabled
+        run: |
+          helm template nervi helm/nervi -n nervi --set issueSync.enabled=true > /dev/null
+          helm template nervi helm/nervi -n nervi --set stream.farga.url=http://farga:7500 > /dev/null
+      - name: Test the scripts mounted by the chart (node --test)
+        run: node --test helm/nervi/files/*.test.mjs
 
   docker:
     name: Build & push nervi-mcp image
