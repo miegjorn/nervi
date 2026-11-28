@@ -36,7 +36,7 @@ describe('FargaSignalWriter', () => {
     expect(body.signals).toHaveLength(1);
     expect(body.signals[0]).toMatchObject({ project: 'nervi', source: 'sre-watcher' });
     const c: string = body.signals[0].content;
-    for (const part of ['critical', 'oom', 'sre/api-7d', 'container OOMKilled', ALERT_SUBJECT, '2026-07-06T00:00:00.000Z']) {
+    for (const part of ['critical', 'oom', 'sre/api-7d', ALERT_SUBJECT, '2026-07-06T00:00:00.000Z']) {
       expect(c).toContain(part);
     }
   });
@@ -62,12 +62,13 @@ describe('FargaSignalWriter', () => {
     expect(h.calls).toHaveLength(4);
   });
 
-  it('truncates the excerpt so long log lines do not bloat the signal', async () => {
+  it('never sends any part of the log excerpt (redaction decision)', async () => {
     const h = harness();
-    await h.writer.signal(alert({ excerpt: 'x'.repeat(500) }));
-    const c: string = JSON.parse(h.calls[0].init.body as string).signals[0].content;
-    expect(c).not.toContain('x'.repeat(201));
-    expect(c).toContain('x'.repeat(200));
+    await h.writer.signal(alert({ excerpt: 'password=hunter2 container OOMKilled' }));
+    const raw = h.calls[0].init.body as string;
+    expect(raw).not.toContain('hunter2');
+    expect(raw).not.toContain('password');
+    expect(raw).not.toContain('container OOMKilled');
   });
 
   it('never throws and never leaks the token when Farga fails (HTTP error)', async () => {

@@ -12,6 +12,8 @@
  *  - AUTH: `Authorization: Bearer <FARGA_AUTH_TOKEN>`. The token is the already-resolved
  *    farga_write secret mounted from a Kubernetes Secret; this component never talks to
  *    Gardian, and the token is never logged.
+ *  - NO LOG EXCERPT in the signal (redaction decision): classification, severity, namespace,
+ *    pod and timestamp only.
  *  - DISABLED unless both FARGA_URL and FARGA_AUTH_TOKEN are set.
  */
 import { ALERT_SUBJECT, type Alert } from './core.js';
@@ -26,8 +28,6 @@ export type FargaFetch = (url: string, init: RequestInit) => Promise<{ ok: boole
 export const DEFAULT_THROTTLE_SECONDS = 900; // 15 minutes
 export const DEFAULT_PROJECT = 'nervi';
 export const SIGNAL_SOURCE = 'sre-watcher';
-/** Max excerpt characters copied into a signal (alerts carry up to 500). */
-export const SIGNAL_EXCERPT_CHARS = 200;
 const MAX_TRACKED_KEYS = 1000;
 const REQUEST_TIMEOUT_MS = 5_000;
 
@@ -87,9 +87,11 @@ export class FargaSignalWriter implements AlertSignaler {
     if (last !== undefined && nowMs - last < this.throttleMs) return;
     this.remember(key, nowMs);
 
+    // Deliberately NO log excerpt: log lines can carry sensitive data and must not reach
+    // Farga's long-term memory. The full alert (with excerpt) stays on occitan.ops.sre.alerts;
+    // the signal only points at it (subject + timestamp).
     const content =
-      `[${alert.severity}] ${alert.classification} in ${alert.namespace}/${alert.pod}: ` +
-      `${alert.excerpt.slice(0, SIGNAL_EXCERPT_CHARS)} ` +
+      `[${alert.severity}] ${alert.classification} in ${alert.namespace}/${alert.pod} ` +
       `(source event: ${ALERT_SUBJECT} @ ${alert.timestamp})`;
     try {
       const res = await this.fetchImpl(`${this.url}/signals`, {

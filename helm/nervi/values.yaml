@@ -80,7 +80,7 @@ watcher:
   maxReconnectBackoffMs: 30000 # cap on the reconnect backoff
   # N-7 (#9): write a Farga signal for each alert published to occitan.ops.sre.alerts,
   # deduped to one per (namespace, pod, classification) per throttleSeconds. Disabled while
-  # url is empty. PROPOSAL: project 'nervi' is a default; the user has not picked the project.
+  # url is empty. Signals carry classification/severity/pod/namespace/timestamp only (no log excerpt).
   farga:
     url: "" # e.g. http://farga.occitan-system.svc.cluster.local:7500
     project: nervi
