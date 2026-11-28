@@ -9,6 +9,7 @@
  * assembles the real dependencies and handles process lifecycle.
  */
 import { parseConfig } from './core.js';
+import { FargaSignalWriter } from './farga.js';
 import { K8sPodSource, loadKubeConfig } from './k8s.js';
 import { NatsAlertPublisher } from './publisher.js';
 import { ClassifyingSink } from './sinks.js';
@@ -31,7 +32,10 @@ async function main(): Promise<void> {
   const kc = loadKubeConfig();
   const source = new K8sPodSource(kc, config);
   const publisher = await NatsAlertPublisher.connect();
-  const sink = new ClassifyingSink(publisher, stderrLogger);
+  // N-7: Farga signal per alert (deduped). Off unless FARGA_URL and FARGA_AUTH_TOKEN are set.
+  const farga = FargaSignalWriter.fromEnv(process.env, (msg) => stderrLogger.warn(msg));
+  stderrLogger.info(farga ? 'farga signals enabled' : 'farga signals disabled (FARGA_URL / FARGA_AUTH_TOKEN not set)', farga?.config());
+  const sink = new ClassifyingSink(publisher, stderrLogger, farga ?? undefined);
   const watcher = new LogWatcher({ source, sink, config, logger: stderrLogger });
 
   const controller = new AbortController();

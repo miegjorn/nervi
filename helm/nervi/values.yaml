@@ -6,7 +6,6 @@
 
 imagePullSecrets:
   - name: ghcr-creds
-
 # ---------------------------------------------------------------------------
 # OCCITAN JetStream stream — provisioned idempotently by a post-install hook.
 # ---------------------------------------------------------------------------
@@ -16,14 +15,24 @@ stream:
     - "occitan.>"
   storage: file
   retention: limits
-  discard: old
+  # MUST be "new" while discardNewPerSubject is true: JetStream rejects the combination
+  # discard=old + discard_new_per_subject=true ("discard new per subject requires discard
+  # new policy to be set", err 10052), which made the provisioning Job fail (#34).
+  #
+  # Trade-off of discard=new (tested on JetStream): when a SINGLE subject reaches
+  # maxMsgsPerSubject, only publishes to that subject are rejected (err 10077) and every
+  # other subject keeps working. But if a stream-level byte cap (maxBytes) were also
+  # reached, EVERY subject would be rejected until messages age out, so no byte cap is set
+  # here (maxBytes: -1). Growth is bounded by the per-subject cap x number of subjects,
+  # maxAgeSeconds, and JetStream's own file-store limit (the NATS PVC size).
+  discard: new
   # When discard_new_per_subject is true, a publish to a subject that already
   # holds maxMsgsPerSubject messages is rejected rather than evicting the oldest
   # message. This prevents any single dispatch subject from flooding the stream
   # at the cost of back-pressure on the publisher. Requires maxMsgsPerSubject > 0.
   discardNewPerSubject: true
   replicas: 1
-  maxBytes: 1073741824 # 1 GiB
+  maxBytes: -1 # unlimited stream-level cap; see the discard note above (#34)
   maxMsgsPerSubject: 1000 # per-subject ceiling; guards against runaway dispatch loops
   maxAgeSeconds: 604800 # 7 days
   # duplicate_window is the JetStream broker-side deduplication window for
@@ -55,9 +64,16 @@ mcp:
   replicas: 1
   image:
     repository: ghcr.io/miegjorn/nervi-mcp
-    tag: latest
+    tag: sha-d7968ea # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   port: 8080
+  # Extra Service routing to the same nervi-mcp pods under the legacy name used by
+  # deploy/ and hard-coded by consumers (Guilhem, component-agents, caissa dispatch,
+  # Fondament docs): http://nervi.<ns>.svc.cluster.local:8080/mcp. Additive; set
+  # enabled=false once every consumer calls nervi-mcp. (#35)
+  serviceAlias:
+    enabled: true
+    name: nervi
   # Leave empty to derive nats://nervi-nats.<release-namespace>.svc.cluster.local:4222
   natsUrl: ""
   resources:
@@ -66,7 +82,6 @@ mcp:
       memory: 64Mi
     limits:
       memory: 128Mi
-
 # ---------------------------------------------------------------------------
 # SRE log watcher (N-5) — the first sensor (Epic 2). Streams pod logs and feeds
 # the classification stage (N-6). Read-only RBAC: get/list/watch pods + pods/log.
@@ -78,7 +93,7 @@ watcher:
   replicas: 1
   image:
     repository: ghcr.io/miegjorn/sre-watcher
-    tag: latest
+    tag: sha-d7968ea # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   # Pod selection. All-empty means cluster-wide, every container.
   namespaces: [] # list of namespaces to watch; empty = all namespaces
@@ -89,22 +104,29 @@ watcher:
   pollIntervalMs: 15000 # how often to re-list pods to pick up new / rotated pods
   reconnectBackoffMs: 1000 # base backoff after a log stream ends/errors
   maxReconnectBackoffMs: 30000 # cap on the reconnect backoff
+  # N-7 (#9): write a Farga signal for each alert published to occitan.ops.sre.alerts,
+  # deduped to one per (namespace, pod, classification) per throttleSeconds. Disabled while
+  # url is empty. Signals carry classification/severity/pod/namespace/timestamp only (no log excerpt).
+  farga:
+    url: "" # e.g. http://farga.occitan-system.svc.cluster.local:7500
+    project: nervi
+    throttleSeconds: 900 # N = 15 minutes
+    tokenSecret: # created by Caissa's minter (resolved farga_write secret); optional
+      name: farga-write-token
+      key: token
   resources:
     requests:
       cpu: 50m
       memory: 64Mi
     limits:
       memory: 128Mi
-
 # ---------------------------------------------------------------------------
 # Issue sync (#23) — daily CronJob publishing open GitHub issues to
 # occitan.issues.<repo> via nervi-mcp. Requires mcp.enabled.
 #
-# TODO(#23): the issue asks for the token to come from OpenBao
-# (occitan/github-readonly). Caissa has no initContainer-injection pattern for that —
-# workloads reach OpenBao through Gardian's auth chain — so until that wiring is
-# decided, the token is read from an existing Kubernetes Secret you create:
-#   kubectl -n <ns> create secret generic nervi-github-readonly --from-literal=token=<PAT>
+# GitHub token (decided): NO Gardian/OpenBao logic here. A human or a script creates the
+# Secret below (see README, "Issue sync"). It must be a READ-ONLY token (fine-grained PAT with
+# Issues: read-only on the listed repos) — not a broad classic `repo` token. Never commit it.
 # ---------------------------------------------------------------------------
 issueSync:
   enabled: false
@@ -121,7 +143,6 @@ issueSync:
       memory: 64Mi
     limits:
       memory: 128Mi
-
 # ---------------------------------------------------------------------------
 # NATS subchart. JetStream on file storage, ClusterIP only.
 # ---------------------------------------------------------------------------

@@ -204,3 +204,53 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha,scope=${{ github.workflow }}-watcher
           cache-to: type=gha,mode=max,scope=${{ github.workflow }}-watcher
+
+  # Pin the sha-<short> image tags in helm/nervi/values.yaml after every main build, so merging
+  # actually deploys (with `latest` the manifest never changes and ArgoCD never rolls the pod).
+  # Same convention as Farga's `update-caissa` job (yq edit, sha-${GITHUB_SHA:0:7}, "Occitan CI"
+  # identity, "chore(<svc>): deploy sha-…", no-op when unchanged) — except the chart lives in
+  # this repo, so the bump is a bot commit here. Only helm/nervi is pinned; deploy/ is untouched.
+  pin-image-tags:
+    name: Pin sha image tags in helm/nervi/values.yaml
+    runs-on: ubuntu-latest
+    needs: [docker, docker-watcher]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Least privilege: the default GITHUB_TOKEN is read-only here. main requires a PR review, so
+    # the push below uses MIEGJORN_CI_TOKEN (as Farga/Caissa do for their cross-repo bumps).
+    permissions:
+      contents: read
+    concurrency:
+      group: pin-image-tags
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.MIEGJORN_CI_TOKEN }}
+      - uses: mikefarah/yq@v4
+      - name: Bump image tags
+        run: |
+          set -euo pipefail
+          export TAG="sha-${GITHUB_SHA:0:7}"
+          # Never move the pin backwards: skip if the pinned commit is already newer than this one.
+          cur="$(yq '.mcp.image.tag' helm/nervi/values.yaml | sed 's/^sha-//')"
+          if cur_commit="$(git rev-parse --verify -q "${cur}^{commit}")" \
+             && [ "$cur_commit" != "$GITHUB_SHA" ] \
+             && git merge-base --is-ancestor "$GITHUB_SHA" "$cur_commit"; then
+            echo "pin ${cur} is newer than ${TAG}; skipping"
+            exit 0
+          fi
+          yq -i '.mcp.image.tag = env(TAG) | .watcher.image.tag = env(TAG)' helm/nervi/values.yaml
+          git config user.email "ci@miegjorn.dev"
+          git config user.name "Occitan CI"
+          git add helm/nervi/values.yaml
+          if git diff --staged --quiet; then echo "no-op"; exit 0; fi
+          # [skip ci]: the token below is a PAT, so this push would otherwise re-trigger CI (loop).
+          git commit -m "chore(nervi): deploy ${TAG} [skip ci]"
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            git pull --rebase origin main
+          done
+          echo "could not push the pin after 3 attempts" >&2
+          exit 1

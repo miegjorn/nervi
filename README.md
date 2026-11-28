@@ -60,6 +60,26 @@ helm upgrade --install nervi ./helm/nervi -n nervi --create-namespace
 A post-install hook idempotently reconciles the `OCCITAN` stream against
 `helm/nervi/values.yaml`.
 
+### Issue sync (optional, off by default)
+
+`issueSync.enabled=true` adds a daily CronJob that publishes each repo's open GitHub issues to
+`occitan.issues.<repo>` through `nervi-mcp` (qualifier `data`, deduplicated per day). It needs a
+GitHub token in a Secret **that you create** — the chart never creates or resolves it (no Gardian
+or OpenBao logic):
+
+```sh
+# Replace <READ-ONLY-TOKEN> with a real token at the shell; never commit it.
+kubectl create secret generic nervi-github-readonly \
+  --from-literal=token=<READ-ONLY-TOKEN> -n nervi
+```
+
+The token must be **read-only**: a fine-grained personal access token with *Issues: Read-only*
+(and the default read-only metadata) on the repositories listed in `issueSync.repositories` —
+**not** a broad classic `repo`-scoped token. Rotate it by re-creating the Secret. The Secret name and
+key are `issueSync.githubTokenSecret.{name,key}` (default `nervi-github-readonly` / `token`). If the
+Secret is missing, the Job fails with `GITHUB_TOKEN, NERVI_MCP_URL and REPOSITORIES are required`
+and publishes nothing.
+
 ## The MCP server
 
 `mcp/nervi-mcp/` is a small [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol)
@@ -108,11 +128,16 @@ CI starts `nats:2.10-alpine -js` in a dedicated `integration` job and runs it th
 Integration tests live in `test/**/*.integration.test.ts` (config
 `vitest.integration.config.ts`), so they are excluded from the default `npm test`.
 
-## The Rust bus client (`nervi-core`)
+## The Rust client (`nervi-core`)
 
-`nervi-core` is the Rust client the in-cluster server and future sensors build
-on. `NerviClient` exposes `publish`, `subscribe`, and `ensure_stream` (idempotent
-stream provisioning for local / test brokers — in-cluster the Helm hook owns it).
+`nervi-core` is the Rust client library that downstream Rust repos (Corrier, Charradissa, Caissa)
+depend on via a Cargo path dependency. `NerviClient` exposes `connect`, `publish`, `consume_durable`,
+`subscribe` and `ensure_stream` (idempotent stream provisioning for local / test brokers — in-cluster
+the Helm hook owns it). Its public API is a compatibility surface — keep it stable. The former Rust MCP
+server (`nervi-server`) was removed (#14); the deployed in-cluster server is the TypeScript `nervi-mcp`.
+
+Note: `nervi-core`'s `subscribe` uses ephemeral pull consumers (fresh consumer per call,
+no durable cursor), which differs from the TypeScript server's durable-consumer model.
 
 ### Testing
 
@@ -136,13 +161,6 @@ cargo test --workspace # includes tests/integration.rs
 The broker URL is read from `NERVI_TEST_NATS_URL` (default
 `nats://127.0.0.1:4222`). CI starts `nats:2.10-alpine -js` and runs this test on
 every push and pull request (see `.github/workflows/ci.yml`).
-
-## The Rust client (`nervi-core`)
-
-`nervi-core` is the Rust client library (`NerviClient`: `connect`, `publish`, `consume_durable`, `ensure_stream`, `subscribe`) that downstream Rust repos (Corrier, Charradissa, Caissa) depend on via a Cargo path dependency. Its public API is a compatibility surface — keep it stable. The former Rust MCP server (`nervi-server`) was removed (#14); the deployed in-cluster server is the TypeScript `nervi-mcp`.
-
-Note: `nervi-core`'s `subscribe` uses ephemeral pull consumers (fresh consumer per call,
-no durable cursor), which differs from the TypeScript server's durable-consumer model.
 
 ## The SRE log watcher (N-5)
 
@@ -173,6 +191,17 @@ Configuration (env vars, surfaced as `watcher.*` Helm values):
 | `WATCH_POLL_INTERVAL_MS` | `watcher.pollIntervalMs` | `15000` | How often to re-list pods |
 | `WATCH_RECONNECT_BACKOFF_MS` | `watcher.reconnectBackoffMs` | `1000` | Base reconnect backoff |
 | `WATCH_MAX_RECONNECT_BACKOFF_MS` | `watcher.maxReconnectBackoffMs` | `30000` | Backoff cap |
+| `FARGA_URL` | `watcher.farga.url` | _empty = off_ | Farga base URL; with `FARGA_AUTH_TOKEN`, enables one Farga signal per published alert (N-7) |
+| `FARGA_AUTH_TOKEN` | Secret `watcher.farga.tokenSecret` (optional) | _unset_ | Bearer token (the resolved `farga_write` secret); never logged |
+| `FARGA_PROJECT` | `watcher.farga.project` | `nervi` | Farga project signals are written to |
+| `FARGA_SIGNAL_THROTTLE_SECONDS` | `watcher.farga.throttleSeconds` | `900` | Dedup window: at most one signal per namespace/pod/classification per window |
+
+**Farga signals (N-7).** After an alert is successfully published to `occitan.ops.sre.alerts`,
+the watcher writes a Farga signal (`source: sre-watcher`; severity, classification, namespace/pod and the
+source event's subject + timestamp). **No log excerpt is sent** (it can contain sensitive data); the
+excerpt stays on the alert in `occitan.ops.sre.alerts`. Writes are fire-and-forget and best effort: a
+Farga outage never affects alert publishing or log streaming, and a failed write is not retried
+within the window. Disabled unless both `FARGA_URL` and `FARGA_AUTH_TOKEN` are set.
 
 The watcher ships **disabled by default** (`watcher.enabled=false`): until a
 classification consumer (N-6) is in place it only emits to its own stdout. Enable it with
