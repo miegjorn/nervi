@@ -92,6 +92,7 @@ test('unauthenticated: a private repo 404 is isolated per repo and other repos s
   assert.equal(res.failures.length, 1);
   assert.equal(res.failures[0].repo, 'priv/x');
   assert.equal(published[0].subject, 'occitan.issues.pub');
+});
 
 test('runs main when invoked through a symlink (ConfigMap volumes are symlinks) — regression for the main-module guard', () => {
   const real = join(dirname(fileURLToPath(import.meta.url)), 'issue-sync.mjs');
