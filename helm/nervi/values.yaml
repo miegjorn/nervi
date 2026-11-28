@@ -16,14 +16,24 @@ stream:
     - "occitan.>"
   storage: file
   retention: limits
-  discard: old
+  # MUST be "new" while discardNewPerSubject is true: JetStream rejects the combination
+  # discard=old + discard_new_per_subject=true ("discard new per subject requires discard
+  # new policy to be set", err 10052), which made the provisioning Job fail (#34).
+  #
+  # Trade-off of discard=new (tested on JetStream): when a SINGLE subject reaches
+  # maxMsgsPerSubject, only publishes to that subject are rejected (err 10077) and every
+  # other subject keeps working. But if a stream-level byte cap (maxBytes) were also
+  # reached, EVERY subject would be rejected until messages age out, so no byte cap is set
+  # here (maxBytes: -1). Growth is bounded by the per-subject cap x number of subjects,
+  # maxAgeSeconds, and JetStream's own file-store limit (the NATS PVC size).
+  discard: new
   # When discard_new_per_subject is true, a publish to a subject that already
   # holds maxMsgsPerSubject messages is rejected rather than evicting the oldest
   # message. This prevents any single dispatch subject from flooding the stream
   # at the cost of back-pressure on the publisher. Requires maxMsgsPerSubject > 0.
   discardNewPerSubject: true
   replicas: 1
-  maxBytes: 1073741824 # 1 GiB
+  maxBytes: -1 # unlimited stream-level cap; see the discard note above (#34)
   maxMsgsPerSubject: 1000 # per-subject ceiling; guards against runaway dispatch loops
   maxAgeSeconds: 604800 # 7 days
   # duplicate_window is the JetStream broker-side deduplication window for
