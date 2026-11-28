@@ -1,7 +1,10 @@
 // Nèrvi issue-sync (#23): publish open GitHub issues to occitan.issues.<repo> via nervi-mcp.
 // Runs inside the nervi-mcp image (Node >= 18, built-in fetch); no dependencies.
 //
-// Env: GITHUB_TOKEN, NERVI_MCP_URL, REPOSITORIES (JSON: [{repo, subject}]).
+// Env: NERVI_MCP_URL, REPOSITORIES (JSON: [{repo, subject}]) and optionally GITHUB_TOKEN.
+// GITHUB_TOKEN is optional: public repos work unauthenticated (GitHub's REST limit is 60
+// requests/hour per IP unauthenticated vs 5,000/hour with a token); a private repo then 404s,
+// isolated to that repo. Prefer a READ-ONLY token when you have one.
 // Dedup: Nats-Msg-Id = issues-nervi-<number>-<YYYYMMDD> (ADR-N-002) → re-runs the same
 // day are no-ops at the broker. One failing repo/issue never aborts the others; the
 // process exits non-zero if anything failed so the Job is visibly red.
@@ -25,9 +28,9 @@ export async function fetchOpenIssues(repo, token, fetchImpl = fetch) {
   let url = `https://api.github.com/repos/${repo}/issues?state=open&per_page=100`;
   const out = [];
   while (url) {
-    const res = await fetchImpl(url, {
-      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'nervi-issue-sync' },
-    });
+    const headers = { accept: 'application/vnd.github+json', 'user-agent': 'nervi-issue-sync' };
+    if (token) headers.authorization = `Bearer ${token}`;
+    const res = await fetchImpl(url, { headers });
     if (!res.ok) throw new Error(`GitHub ${res.status} for ${repo}: ${(await res.text()).slice(0, 200)}`);
     for (const i of await res.json()) if (!i.pull_request) out.push(i);
     url = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') ?? '')?.[1] ?? null;
@@ -81,10 +84,11 @@ export async function sync({ token, mcpUrl, repositories, stamp }, fetchImpl = f
 
 async function main() {
   const { GITHUB_TOKEN, NERVI_MCP_URL, REPOSITORIES } = process.env;
-  if (!GITHUB_TOKEN || !NERVI_MCP_URL || !REPOSITORIES) {
-    console.error('GITHUB_TOKEN, NERVI_MCP_URL and REPOSITORIES are required');
+  if (!NERVI_MCP_URL || !REPOSITORIES) {
+    console.error('NERVI_MCP_URL and REPOSITORIES are required');
     process.exit(2);
   }
+  console.log(GITHUB_TOKEN ? 'issue-sync: using GITHUB_TOKEN' : 'issue-sync: no GITHUB_TOKEN, running unauthenticated (public repos only, 60 requests/hour)');
   const res = await sync({ token: GITHUB_TOKEN, mcpUrl: NERVI_MCP_URL, repositories: JSON.parse(REPOSITORIES), stamp: dateStamp() });
   console.log(JSON.stringify({ published: res.published, failures: res.failures.length }));
   for (const f of res.failures) console.error('FAILED', JSON.stringify(f));

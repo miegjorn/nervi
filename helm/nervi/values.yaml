@@ -112,8 +112,9 @@ watcher:
 # Issue sync (#23) — daily CronJob publishing open GitHub issues to
 # occitan.issues.<repo> via nervi-mcp. Requires mcp.enabled.
 #
-# GitHub token (decided): NO Gardian/OpenBao logic here. A human or a script creates the
-# Secret below (see README, "Issue sync"). It must be a READ-ONLY token (fine-grained PAT with
+# GitHub token (decided): NO Gardian/OpenBao logic here, and it is OPTIONAL (public repos work
+# unauthenticated at 60 requests/hour per IP). A human or a script creates the Secret below
+# (see README, "Issue sync"). If used it must be a READ-ONLY token (fine-grained PAT with
 # Issues: read-only on the listed repos) — not a broad classic `repo` token. Never commit it.
 # ---------------------------------------------------------------------------
 issueSync:

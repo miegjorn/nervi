@@ -63,22 +63,26 @@ A post-install hook idempotently reconciles the `OCCITAN` stream against
 ### Issue sync (optional, off by default)
 
 `issueSync.enabled=true` adds a daily CronJob that publishes each repo's open GitHub issues to
-`occitan.issues.<repo>` through `nervi-mcp` (qualifier `data`, deduplicated per day). It needs a
-GitHub token in a Secret **that you create** — the chart never creates or resolves it (no Gardian
-or OpenBao logic):
+`occitan.issues.<repo>` through `nervi-mcp` (qualifier `data`, deduplicated per day).
+
+**The token is optional.** For **public** repositories the job runs unauthenticated (GitHub allows
+**60 requests per hour per IP** unauthenticated, versus 5,000 with a token; a daily run of a few
+repos uses a handful of requests). A **private** repo returns 404 without a token — that repo fails
+(visibly, isolated) while the others still sync. To raise the limit or read private repos, create a
+Secret **yourself** — the chart never creates or resolves it (no Gardian or OpenBao logic):
 
 ```sh
 # Replace <READ-ONLY-TOKEN> with a real token at the shell; never commit it.
 kubectl create secret generic nervi-github-readonly \
-  --from-literal=token=<READ-ONLY-TOKEN> -n nervi
+  --from-literal=token=<READ-ONLY-TOKEN> -n <the release namespace, e.g. occitan-system>
 ```
 
 The token must be **read-only**: a fine-grained personal access token with *Issues: Read-only*
 (and the default read-only metadata) on the repositories listed in `issueSync.repositories` —
 **not** a broad classic `repo`-scoped token. Rotate it by re-creating the Secret. The Secret name and
-key are `issueSync.githubTokenSecret.{name,key}` (default `nervi-github-readonly` / `token`). If the
-Secret is missing, the Job fails with `GITHUB_TOKEN, NERVI_MCP_URL and REPOSITORIES are required`
-and publishes nothing.
+key are `issueSync.githubTokenSecret.{name,key}` (default `nervi-github-readonly` / `token`); the
+Secret is optional, so the Job starts without it. `NERVI_MCP_URL` and `REPOSITORIES` are always set
+by the chart.
 
 ## The MCP server
 

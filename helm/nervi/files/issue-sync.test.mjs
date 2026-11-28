@@ -61,3 +61,30 @@ test('an MCP tool error counts as a failure for that issue', async () => {
   assert.equal(res.published, 0);
   assert.equal(res.failures.length, 1);
 });
+
+test('without a token no Authorization header is sent (public repos, unauthenticated)', async () => {
+  const seen = [];
+  const f = async (url, opts) => { seen.push(opts.headers); return json([issue(1)]); };
+  const got = await fetchOpenIssues('o/r', undefined, f);
+  assert.deepEqual(got.map((i) => i.number), [1]);
+  assert.equal('authorization' in seen[0], false);
+  assert.equal(seen[0].accept, 'application/vnd.github+json');
+  // empty string behaves like no token
+  await fetchOpenIssues('o/r', '', f);
+  assert.equal('authorization' in seen[1], false);
+});
+
+test('unauthenticated: a private repo 404 is isolated per repo and other repos still sync', async () => {
+  const published = [];
+  const f = async (url, opts) => {
+    if (url.includes('api.github.com/repos/priv/')) return { ok: false, status: 404, headers: { get: () => null }, text: async () => 'Not Found' };
+    if (url.includes('api.github.com')) return json([issue(9)]);
+    published.push(JSON.parse(opts.body).params.arguments);
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ result: { isError: false } }) };
+  };
+  const res = await sync({ token: undefined, mcpUrl: 'http://m', stamp: 's', repositories: [{ repo: 'priv/x', subject: 'occitan.issues.priv' }, { repo: 'o/pub', subject: 'occitan.issues.pub' }] }, f);
+  assert.equal(res.published, 1);
+  assert.equal(res.failures.length, 1);
+  assert.equal(res.failures[0].repo, 'priv/x');
+  assert.equal(published[0].subject, 'occitan.issues.pub');
+});
