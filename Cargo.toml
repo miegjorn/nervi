@@ -1,5 +1,5 @@
 [workspace]
-members = ["nervi-core", "nervi-server"]
+members = ["nervi-core"]
 resolver = "2"
 
 [workspace.package]
@@ -7,11 +7,9 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 tokio = { version = "1", features = ["full"] }
-axum = "0.7"
 async-nats = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 futures = "0.3"

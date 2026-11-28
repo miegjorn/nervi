@@ -30,8 +30,7 @@ The first proof-of-value: **SRE logs → `occitan.ops.sre.alerts` subject → de
 ```
 helm/nervi/           Helm chart: NATS JetStream (OCCITAN stream) + nervi-mcp + sre-watcher
 mcp/nervi-mcp/        TypeScript MCP server exposing nervi_publish / nervi_subscribe  ← deployed
-nervi-core/           Rust client library (NerviClient) — used by nervi-server and integration tests
-nervi-server/         Rust MCP server (wraps nervi-core) — built and CI-tested, NOT deployed
+nervi-core/           Rust client library (NerviClient) — used by Corrier, Charradissa, Caissa and the integration tests
 sensors/sre-watcher/  TypeScript SRE log watcher (N-5) — streams pod logs to the N-6 stage
 docs/                 Architecture notes + the N-4 integration test plan
 ```
@@ -138,15 +137,9 @@ The broker URL is read from `NERVI_TEST_NATS_URL` (default
 `nats://127.0.0.1:4222`). CI starts `nats:2.10-alpine -js` and runs this test on
 every push and pull request (see `.github/workflows/ci.yml`).
 
-## The Rust MCP server (`nervi-server/`)
+## The Rust client (`nervi-core`)
 
-`nervi-server/` is a Rust MCP server that wraps `nervi-core` over an `axum`-based HTTP
-listener (`POST /mcp`, JSON-RPC 2.0). It exposes the same `nervi_publish` /
-`nervi_subscribe` tool names as the TypeScript server, using `nervi-core`'s `NerviClient`
-underneath. It is compiled and linted by CI as part of the Cargo workspace but **has no
-Docker image and is not referenced in the Helm chart** — the deployed in-cluster server is
-the TypeScript `nervi-mcp`. `nervi-server` is available as a Rust-native alternative if a
-different deployment path is chosen later.
+`nervi-core` is the Rust client library (`NerviClient`: `connect`, `publish`, `consume_durable`, `ensure_stream`, `subscribe`) that downstream Rust repos (Corrier, Charradissa, Caissa) depend on via a Cargo path dependency. Its public API is a compatibility surface — keep it stable. The former Rust MCP server (`nervi-server`) was removed (#14); the deployed in-cluster server is the TypeScript `nervi-mcp`.
 
 Note: `nervi-core`'s `subscribe` uses ephemeral pull consumers (fresh consumer per call,
 no durable cursor), which differs from the TypeScript server's durable-consumer model.
