@@ -86,6 +86,32 @@ watcher:
       memory: 128Mi
 
 # ---------------------------------------------------------------------------
+# Issue sync (#23) — daily CronJob publishing open GitHub issues to
+# occitan.issues.<repo> via nervi-mcp. Requires mcp.enabled.
+#
+# TODO(#23): the issue asks for the token to come from OpenBao
+# (occitan/github-readonly). Caissa has no initContainer-injection pattern for that —
+# workloads reach OpenBao through Gardian's auth chain — so until that wiring is
+# decided, the token is read from an existing Kubernetes Secret you create:
+#   kubectl -n <ns> create secret generic nervi-github-readonly --from-literal=token=<PAT>
+# ---------------------------------------------------------------------------
+issueSync:
+  enabled: false
+  schedule: "0 0 * * *" # daily at 00:00 UTC
+  repositories:
+    - repo: miegjorn/nervi
+      subject: occitan.issues.nervi
+  githubTokenSecret:
+    name: nervi-github-readonly
+    key: token
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+
+# ---------------------------------------------------------------------------
 # NATS subchart. JetStream on file storage, ClusterIP only.
 # ---------------------------------------------------------------------------
 nats:

@@ -1,0 +1,72 @@
+{{- if .Values.issueSync.enabled }}
+{{- if not .Values.mcp.enabled }}
+{{- fail "issueSync.enabled requires mcp.enabled (issues are published through nervi-mcp)" }}
+{{- end }}
+{{/*
+#23 issue-sync: daily CronJob that publishes open GitHub issues to occitan.issues.<repo>
+through nervi-mcp (qualifier "data", Nats-Msg-Id issues-nervi-<n>-<YYYYMMDD> for dedup).
+The script lives in files/issue-sync.mjs and runs inside the nervi-mcp image.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nervi-issue-sync-script
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nervi.labels" . | nindent 4 }}
+data:
+  issue-sync.mjs: |
+{{ .Files.Get "files/issue-sync.mjs" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nervi-issue-sync
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nervi.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.issueSync.schedule | quote }}
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "nervi.labels" . | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: issue-sync
+              image: "{{ .Values.mcp.image.repository }}:{{ .Values.mcp.image.tag }}"
+              imagePullPolicy: {{ .Values.mcp.image.pullPolicy }}
+              command: ["node", "/scripts/issue-sync.mjs"]
+              env:
+                - name: NERVI_MCP_URL
+                  value: "http://nervi-mcp.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.mcp.port }}/mcp"
+                - name: REPOSITORIES
+                  value: {{ .Values.issueSync.repositories | toJson | quote }}
+                - name: GITHUB_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.issueSync.githubTokenSecret.name | quote }}
+                      key: {{ .Values.issueSync.githubTokenSecret.key | quote }}
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+              resources:
+                {{- toYaml .Values.issueSync.resources | nindent 16 }}
+          volumes:
+            - name: script
+              configMap:
+                name: nervi-issue-sync-script
+{{- end }}
