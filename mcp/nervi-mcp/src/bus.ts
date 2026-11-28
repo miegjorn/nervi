@@ -11,6 +11,7 @@ import {
   connect,
   headers as natsHeaders,
   StringCodec,
+  type ConnectionOptions,
   type ConsumerInfo,
   type JetStreamClient,
   type JetStreamManager,
@@ -48,6 +49,20 @@ function consumerFilterSubject(info: ConsumerInfo): string {
   return filter_subject ?? '';
 }
 
+/**
+ * Connection options. nats.js gives up after 10 reconnect attempts (~20s) and
+ * closes the connection for good, after which every publish fails with
+ * CONNECTION_CLOSED (#26). Retry forever instead.
+ */
+export function natsConnectOptions(url: string): ConnectionOptions {
+  return {
+    servers: url,
+    name: 'nervi-mcp',
+    maxReconnectAttempts: -1,
+    reconnectTimeWait: 2_000,
+  };
+}
+
 export class NatsBus implements SignalBus {
   private constructor(
     private readonly nc: NatsConnection,
@@ -56,10 +71,15 @@ export class NatsBus implements SignalBus {
   ) {}
 
   static async connect(url: string = process.env.NATS_URL ?? DEFAULT_NATS_URL): Promise<NatsBus> {
-    const nc = await connect({ servers: url, name: 'nervi-mcp' });
+    const nc = await connect(natsConnectOptions(url));
     const js = nc.jetstream();
     const jsm = await nc.jetstreamManager();
     return new NatsBus(nc, js, jsm);
+  }
+
+  /** False once the connection is permanently closed (publishes would fail CONNECTION_CLOSED). */
+  isHealthy(): boolean {
+    return !this.nc.isClosed();
   }
 
   async close(): Promise<void> {
