@@ -87,6 +87,23 @@ spec:
               value: {{ .Values.watcher.reconnectBackoffMs | quote }}
             - name: WATCH_MAX_RECONNECT_BACKOFF_MS
               value: {{ .Values.watcher.maxReconnectBackoffMs | quote }}
+            {{- if .Values.watcher.farga.url }}
+            # N-7 (#9): one deduped Farga signal per published alert. The token is the
+            # resolved farga_write secret, mounted from a Secret this chart does not create;
+            # if the Secret/key is absent the variable is unset and signals stay disabled.
+            - name: FARGA_URL
+              value: {{ .Values.watcher.farga.url | quote }}
+            - name: FARGA_PROJECT
+              value: {{ .Values.watcher.farga.project | quote }}
+            - name: FARGA_SIGNAL_THROTTLE_SECONDS
+              value: {{ .Values.watcher.farga.throttleSeconds | quote }}
+            - name: FARGA_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.watcher.farga.tokenSecret.name | quote }}
+                  key: {{ .Values.watcher.farga.tokenSecret.key | quote }}
+                  optional: true
+            {{- end }}
           resources:
             {{- toYaml .Values.watcher.resources | nindent 12 }}
 {{- end }}

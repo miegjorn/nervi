@@ -9,10 +9,12 @@
 import {
   ALERT_SUBJECT,
   classify,
+  type Alert,
   type AlertPublisher,
   type ClassificationSink,
   type LogLine,
 } from './core.js';
+import type { AlertSignaler } from './farga.js';
 
 /**
  * Writes each log line as a single-line JSON object to stdout. Logs (lifecycle,
@@ -36,10 +38,20 @@ export interface SinkLogger {
  * bad publish must not tear down the pod's log stream.
  */
 export class ClassifyingSink implements ClassificationSink {
+  /** In-flight Farga signal writes (fire-and-forget; tracked only so tests/shutdown can flush). */
+  private readonly pending = new Set<Promise<void>>();
+
   constructor(
     private readonly publisher: AlertPublisher,
     private readonly logger?: SinkLogger,
+    /** Optional N-7 Farga signal writer; absent when Farga is not configured. */
+    private readonly signaler?: AlertSignaler,
   ) {}
+
+  /** Wait for in-flight Farga signal writes (best effort; never rejects). */
+  async flush(): Promise<void> {
+    await Promise.allSettled([...this.pending]);
+  }
 
   async emit(line: LogLine): Promise<void> {
     const alert = classify(line);
@@ -52,6 +64,16 @@ export class ClassifyingSink implements ClassificationSink {
         classification: alert.classification,
         error: err instanceof Error ? err.message : String(err),
       });
+      return; // a Farga signal only follows an alert that was actually published
     }
+    this.writeSignal(alert);
+  }
+
+  /** N-7: fire-and-forget so a slow/down Farga can never stall the pod's log stream. */
+  private writeSignal(alert: Alert): void {
+    if (!this.signaler) return;
+    const p: Promise<void> = this.signaler.signal(alert).catch(() => {});
+    this.pending.add(p);
+    void p.finally(() => this.pending.delete(p));
   }
 }

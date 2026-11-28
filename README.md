@@ -173,6 +173,16 @@ Configuration (env vars, surfaced as `watcher.*` Helm values):
 | `WATCH_POLL_INTERVAL_MS` | `watcher.pollIntervalMs` | `15000` | How often to re-list pods |
 | `WATCH_RECONNECT_BACKOFF_MS` | `watcher.reconnectBackoffMs` | `1000` | Base reconnect backoff |
 | `WATCH_MAX_RECONNECT_BACKOFF_MS` | `watcher.maxReconnectBackoffMs` | `30000` | Backoff cap |
+| `FARGA_URL` | `watcher.farga.url` | _empty = off_ | Farga base URL; with `FARGA_AUTH_TOKEN`, enables one Farga signal per published alert (N-7) |
+| `FARGA_AUTH_TOKEN` | Secret `watcher.farga.tokenSecret` (optional) | _unset_ | Bearer token (the resolved `farga_write` secret); never logged |
+| `FARGA_PROJECT` | `watcher.farga.project` | `nervi` | Farga project signals are written to (proposal — not yet decided) |
+| `FARGA_SIGNAL_THROTTLE_SECONDS` | `watcher.farga.throttleSeconds` | `900` | Dedup window: at most one signal per namespace/pod/classification per window |
+
+**Farga signals (N-7).** After an alert is successfully published to `occitan.ops.sre.alerts`,
+the watcher writes a Farga signal (`source: sre-watcher`; severity, classification, pod, a 200-char
+excerpt and the source event's subject + timestamp). Writes are fire-and-forget and best effort: a
+Farga outage never affects alert publishing or log streaming, and a failed write is not retried
+within the window. Disabled unless both `FARGA_URL` and `FARGA_AUTH_TOKEN` are set.
 
 The watcher ships **disabled by default** (`watcher.enabled=false`): until a
 classification consumer (N-6) is in place it only emits to its own stdout. Enable it with
