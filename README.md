@@ -108,11 +108,16 @@ CI starts `nats:2.10-alpine -js` in a dedicated `integration` job and runs it th
 Integration tests live in `test/**/*.integration.test.ts` (config
 `vitest.integration.config.ts`), so they are excluded from the default `npm test`.
 
-## The Rust bus client (`nervi-core`)
+## The Rust client (`nervi-core`)
 
-`nervi-core` is the Rust client the in-cluster server and future sensors build
-on. `NerviClient` exposes `publish`, `subscribe`, and `ensure_stream` (idempotent
-stream provisioning for local / test brokers — in-cluster the Helm hook owns it).
+`nervi-core` is the Rust client library that downstream Rust repos (Corrier, Charradissa, Caissa)
+depend on via a Cargo path dependency. `NerviClient` exposes `connect`, `publish`, `consume_durable`,
+`subscribe` and `ensure_stream` (idempotent stream provisioning for local / test brokers — in-cluster
+the Helm hook owns it). Its public API is a compatibility surface — keep it stable. The former Rust MCP
+server (`nervi-server`) was removed (#14); the deployed in-cluster server is the TypeScript `nervi-mcp`.
+
+Note: `nervi-core`'s `subscribe` uses ephemeral pull consumers (fresh consumer per call,
+no durable cursor), which differs from the TypeScript server's durable-consumer model.
 
 ### Testing
 
@@ -136,13 +141,6 @@ cargo test --workspace # includes tests/integration.rs
 The broker URL is read from `NERVI_TEST_NATS_URL` (default
 `nats://127.0.0.1:4222`). CI starts `nats:2.10-alpine -js` and runs this test on
 every push and pull request (see `.github/workflows/ci.yml`).
-
-## The Rust client (`nervi-core`)
-
-`nervi-core` is the Rust client library (`NerviClient`: `connect`, `publish`, `consume_durable`, `ensure_stream`, `subscribe`) that downstream Rust repos (Corrier, Charradissa, Caissa) depend on via a Cargo path dependency. Its public API is a compatibility surface — keep it stable. The former Rust MCP server (`nervi-server`) was removed (#14); the deployed in-cluster server is the TypeScript `nervi-mcp`.
-
-Note: `nervi-core`'s `subscribe` uses ephemeral pull consumers (fresh consumer per call,
-no durable cursor), which differs from the TypeScript server's durable-consumer model.
 
 ## The SRE log watcher (N-5)
 
