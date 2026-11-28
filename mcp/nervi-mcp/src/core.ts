@@ -221,6 +221,8 @@ export interface ReceivedMessage {
   qualifier: string | null;
   payload: string;
   timestamp: string;
+  /** Nats-Msg-Id the publisher set (e.g. dispatch-<component>-<n>-<date>), or null if none. */
+  msg_id: string | null;
 }
 
 /**

@@ -19,6 +19,7 @@ import {
 } from 'nats';
 import {
   buildHeaders,
+  MSG_ID_HEADER,
   QUALIFIER_HEADER,
   STREAM_NAME,
   SubjectBindingError,
@@ -130,6 +131,7 @@ export class NatsBus implements SignalBus {
         qualifier,
         payload: sc.decode(m.data),
         timestamp,
+        msg_id: m.headers?.get(MSG_ID_HEADER) || null,
       });
       m.ack();
     }
