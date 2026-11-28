@@ -12,7 +12,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { NatsBus } from './bus.js';
 import { QUALIFIERS, SubjectBindingError, ValidationError, type SignalBus } from './core.js';
-import { handlePublish, handleSubscribe, type ToolResult } from './handlers.js';
+import { handleDispatchLag, handlePublish, handleSubscribe, type ToolResult } from './handlers.js';
 
 async function toResult(fn: () => Promise<ToolResult>): Promise<CallToolResult> {
   try {
@@ -95,6 +95,22 @@ export function buildServer(bus: SignalBus): McpServer {
       },
     },
     (args) => toResult(() => handleSubscribe(bus, args)),
+  );
+
+  server.registerTool(
+    'nervi_dispatch_lag',
+    {
+      title: 'Dispatch delivery lag for a component',
+      description:
+        'Report JetStream consumer lag for occitan.dispatch.<component>: pending (undelivered) and ' +
+        'ack-pending (delivered, not acked) counts plus last delivered/acked timestamps, per durable ' +
+        'consumer. Use before re-dispatching to tell "delivered" from "possibly dropped". ' +
+        'verifiable=false means no durable consumer is bound to the subject, so delivery cannot be confirmed.',
+      inputSchema: {
+        component: z.string().describe('Component name, e.g. "caissa" (subject occitan.dispatch.caissa)'),
+      },
+    },
+    (args) => toResult(() => handleDispatchLag(bus, args)),
   );
 
   return server;

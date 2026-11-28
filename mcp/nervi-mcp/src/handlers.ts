@@ -6,7 +6,9 @@
  * the SignalBus seam, so they are fully unit-testable with a fake bus.
  */
 import {
+  assertComponent,
   assertConsumerName,
+  DISPATCH_SUBJECT_PREFIX,
   assertMaxMessages,
   assertMsgId,
   assertQualifier,
@@ -82,5 +84,37 @@ export async function handleSubscribe(bus: SignalBus, args: SubscribeArgs): Prom
     consumer_name: consumerName,
     count: messages.length,
     messages,
+  });
+}
+
+export interface DispatchLagArgs {
+  component?: unknown;
+}
+
+/**
+ * #21: report delivery lag for `occitan.dispatch.<component>` so a dispatcher can
+ * tell "delivered and acked" from "pending / possibly dropped" before re-dispatching.
+ * Only durable consumers whose filter is exactly that subject are counted.
+ */
+export async function handleDispatchLag(bus: SignalBus, args: DispatchLagArgs): Promise<ToolResult> {
+  const component = assertComponent(args.component);
+  const subject = `${DISPATCH_SUBJECT_PREFIX}${component}`;
+  const consumers = await bus.consumerLag(subject);
+
+  const lastAcked = consumers.reduce<string | null>(
+    (latest, c) => (c.last_acked !== null && (latest === null || c.last_acked > latest) ? c.last_acked : latest),
+    null,
+  );
+  return jsonResult({
+    component,
+    subject,
+    verifiable: consumers.length > 0,
+    total_pending: consumers.reduce((n, c) => n + c.num_pending, 0),
+    total_ack_pending: consumers.reduce((n, c) => n + c.num_ack_pending, 0),
+    last_acked: lastAcked,
+    consumers,
+    ...(consumers.length === 0
+      ? { note: `No durable consumer is bound to ${subject}; delivery cannot be verified (treat dispatches as best-effort).` }
+      : {}),
   });
 }

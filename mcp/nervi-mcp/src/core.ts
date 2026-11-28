@@ -151,6 +151,19 @@ export function assertConsumerName(value: unknown): string {
   return value;
 }
 
+/** Dispatch subjects are `occitan.dispatch.<component>`. */
+export const DISPATCH_SUBJECT_PREFIX = 'occitan.dispatch.';
+
+/** A component name: lowercase alphanumerics and dashes (no dots — it is one subject token). */
+export function assertComponent(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(value)) {
+    throw new ValidationError(
+      `component must be a lowercase name of letters, digits and dashes (e.g. "caissa"), got ${JSON.stringify(value)}`,
+    );
+  }
+  return value;
+}
+
 /**
  * Validate a Nats-Msg-Id value. Must be a non-empty string without whitespace.
  * Returns the value unchanged on success, or undefined if value is undefined.
@@ -188,6 +201,19 @@ export interface PublishResult {
   seq: number;
 }
 
+/** Delivery state of one durable consumer bound to a subject. Timestamps are ISO-8601 or null. */
+export interface ConsumerLag {
+  consumer: string;
+  filter_subject: string;
+  /** Messages not yet delivered to the consumer. */
+  num_pending: number;
+  /** Messages delivered but not yet acknowledged. */
+  num_ack_pending: number;
+  num_redelivered: number;
+  last_delivered: string | null;
+  last_acked: string | null;
+}
+
 /** A message fetched from the bus, in the shape returned to the MCP caller. */
 export interface ReceivedMessage {
   sequence: number;
@@ -204,6 +230,8 @@ export interface ReceivedMessage {
 export interface SignalBus {
   publish(subject: string, payload: string, qualifier: Qualifier, msgId?: string): Promise<PublishResult>;
   fetch(subject: string, consumerName: string, maxMessages: number): Promise<ReceivedMessage[]>;
+  /** Delivery lag of every durable consumer whose filter is exactly `subject`. */
+  consumerLag(subject: string): Promise<ConsumerLag[]>;
   /** Optional liveness probe: false once the underlying connection is permanently closed. */
   isHealthy?(): boolean;
 }

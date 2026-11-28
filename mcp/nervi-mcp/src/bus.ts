@@ -22,6 +22,7 @@ import {
   QUALIFIER_HEADER,
   STREAM_NAME,
   SubjectBindingError,
+  type ConsumerLag,
   TIMESTAMP_HEADER,
   type PublishResult,
   type Qualifier,
@@ -61,6 +62,13 @@ export function natsConnectOptions(url: string): ConnectionOptions {
     maxReconnectAttempts: -1,
     reconnectTimeWait: 2_000,
   };
+}
+
+/** nats.js reports consumer activity as epoch nanoseconds (0/absent = never). */
+function nanosToIso(n: unknown): string | null {
+  if (typeof n === 'string') return n.startsWith('0001-') ? null : n;
+  if (typeof n !== 'number' || !(n > 0)) return null;
+  return new Date(n / 1_000_000).toISOString();
 }
 
 export class NatsBus implements SignalBus {
@@ -124,6 +132,28 @@ export class NatsBus implements SignalBus {
         timestamp,
       });
       m.ack();
+    }
+    return out;
+  }
+
+  async consumerLag(subject: string): Promise<ConsumerLag[]> {
+    const out: ConsumerLag[] = [];
+    for await (const info of this.jsm.consumers.list(STREAM_NAME)) {
+      const filters = info.config.filter_subjects?.length
+        ? info.config.filter_subjects
+        : info.config.filter_subject
+          ? [info.config.filter_subject]
+          : [];
+      if (!filters.includes(subject)) continue;
+      out.push({
+        consumer: info.name,
+        filter_subject: subject,
+        num_pending: info.num_pending,
+        num_ack_pending: info.num_ack_pending,
+        num_redelivered: info.num_redelivered,
+        last_delivered: nanosToIso(info.delivered.last_active),
+        last_acked: nanosToIso(info.ack_floor.last_active),
+      });
     }
     return out;
   }
