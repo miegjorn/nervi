@@ -44,7 +44,7 @@ stream:
     url: "" # e.g. http://farga.occitan-system.svc.cluster.local:7500
     project: nervi
     tokenSecret:
-      name: nervi-farga-token
+      name: farga-write-token
       key: token
 
 # ---------------------------------------------------------------------------
