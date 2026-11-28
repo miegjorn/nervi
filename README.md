@@ -72,7 +72,7 @@ server. It connects to NATS via `NATS_URL`
   embedded as the `Nervi-Qualifier` message header.
 - **`nervi_subscribe`** — fetch pending messages via a durable pull consumer (stateless,
   no long-running subscription). Inputs: `subject`, `consumer_name`, `max_messages`
-  (default 10). Returns `sequence`, `subject`, `qualifier`, `payload`, `timestamp`.
+  (default 10). Returns `sequence`, `subject`, `qualifier`, `payload`, `timestamp`, `msg_id` (the publisher's `Nats-Msg-Id`, or null).
 - **`nervi_dispatch_lag`** — delivery lag for `occitan.dispatch.<component>`. Input: `component`.
   Returns per-durable-consumer `num_pending` (undelivered), `num_ack_pending` (delivered, not
   acked), `last_delivered`/`last_acked`, plus totals. `verifiable: false` means no durable

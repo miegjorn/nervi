@@ -367,3 +367,35 @@ describe('#21 integration: consumerLag on occitan.dispatch.<component>', () => {
     expect(Math.abs(Date.now() - Date.parse(after.last_acked!))).toBeLessThan(60_000);
   });
 });
+
+describe('subscribe exposes Nats-Msg-Id as msg_id', () => {
+  const SUBJECT = 'occitan.dispatch.msgidtest';
+  const CONSUMER = 'msgidtest-dispatch';
+  let nc: NatsConnection;
+  let jsm: JetStreamManager;
+  let bus: NatsBus;
+
+  beforeAll(async () => {
+    nc = await connect({ servers: NATS_URL, name: 'nervi-msgid-test' });
+    jsm = await nc.jetstreamManager();
+    await ensureStream(jsm);
+    await deleteConsumer(jsm, CONSUMER);
+    bus = await NatsBus.connect(NATS_URL);
+  });
+
+  afterAll(async () => {
+    await deleteConsumer(jsm, CONSUMER);
+    await bus.close();
+    await nc.drain();
+  });
+
+  it('returns the publisher msg_id, or null when none was set', async () => {
+    await bus.publish(SUBJECT, 'with-id', 'info', 'dispatch-msgidtest-1-20261128');
+    await bus.publish(SUBJECT, 'no-id', 'info');
+    const got = await bus.fetch(SUBJECT, CONSUMER, 10);
+    expect(got.map((m) => [m.payload, m.msg_id])).toEqual([
+      ['with-id', 'dispatch-msgidtest-1-20261128'],
+      ['no-id', null],
+    ]);
+  });
+});
