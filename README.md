@@ -60,6 +60,26 @@ helm upgrade --install nervi ./helm/nervi -n nervi --create-namespace
 A post-install hook idempotently reconciles the `OCCITAN` stream against
 `helm/nervi/values.yaml`.
 
+### Issue sync (optional, off by default)
+
+`issueSync.enabled=true` adds a daily CronJob that publishes each repo's open GitHub issues to
+`occitan.issues.<repo>` through `nervi-mcp` (qualifier `data`, deduplicated per day). It needs a
+GitHub token in a Secret **that you create** — the chart never creates or resolves it (no Gardian
+or OpenBao logic):
+
+```sh
+# Replace <READ-ONLY-TOKEN> with a real token at the shell; never commit it.
+kubectl create secret generic nervi-github-readonly \
+  --from-literal=token=<READ-ONLY-TOKEN> -n nervi
+```
+
+The token must be **read-only**: a fine-grained personal access token with *Issues: Read-only*
+(and the default read-only metadata) on the repositories listed in `issueSync.repositories` —
+**not** a broad classic `repo`-scoped token. Rotate it by re-creating the Secret. The Secret name and
+key are `issueSync.githubTokenSecret.{name,key}` (default `nervi-github-readonly` / `token`). If the
+Secret is missing, the Job fails with `GITHUB_TOKEN, NERVI_MCP_URL and REPOSITORIES are required`
+and publishes nothing.
+
 ## The MCP server
 
 `mcp/nervi-mcp/` is a small [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol)
