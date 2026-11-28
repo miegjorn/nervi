@@ -1,8 +1,9 @@
 # Nèrvi Helm values.
 #
-# Install into namespace `nervi` with release name `nervi` so the NATS service
-# DNS (nervi-nats.nervi.svc.cluster.local) matches the MCP default:
-#   helm install nervi ./helm/nervi -n nervi --create-namespace
+# Release name must be `nervi` (the NATS service is `<release>-nats`, and the chart builds
+# nats://nervi-nats.<namespace>.svc.cluster.local:4222 from it). The namespace is free;
+# the stack runs it in `occitan-system`:
+#   helm install nervi ./helm/nervi -n occitan-system --create-namespace
 
 imagePullSecrets:
   - name: ghcr-creds
