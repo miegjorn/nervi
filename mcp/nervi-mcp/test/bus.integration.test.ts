@@ -399,3 +399,46 @@ describe('subscribe exposes Nats-Msg-Id as msg_id', () => {
     ]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// #50: nervi-mcp must survive starting before NATS is up
+// ---------------------------------------------------------------------------
+
+describe('#50 integration: connect before NATS is available', () => {
+  it('does not throw while NATS is down, and works once NATS comes up', async () => {
+    // Pick a port nothing listens on, then bring a broker up on it after a delay.
+    const { spawn } = await import('node:child_process');
+    const { mkdtempSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const port = 4290 + Math.floor(Math.random() * 50);
+    const dir = mkdtempSync(join(tmpdir(), 'nervi-boot-'));
+    const url = `nats://127.0.0.1:${port}`;
+
+    // Start connecting FIRST (broker not running). It must not reject.
+    const connecting = NatsBus.connect(url).then((b) => ({ b }), (e: unknown) => ({ e }));
+    await new Promise((r) => setTimeout(r, 2500));
+
+    const server = spawn('nats-server', ['-js', '-sd', dir, '-p', String(port)], { stdio: 'ignore' });
+    try {
+      const outcome = await Promise.race([
+        connecting,
+        new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 20_000)),
+      ]);
+      expect('e' in outcome ? String((outcome as { e: unknown }).e) : '').toBe('');
+      expect('timeout' in outcome).toBe(false);
+      const bus = (outcome as { b: NatsBus }).b;
+
+      // Provision the stream on this fresh broker, then publish through the bus.
+      const nc = await connect({ servers: url });
+      await nc.jetstreamManager().then((m) => m.streams.add({ name: STREAM_NAME, subjects: STREAM_SUBJECTS }));
+      const res = await bus.publish('occitan.ops.boot-test', 'hello', 'info');
+      expect(res.stream).toBe(STREAM_NAME);
+      expect(bus.isHealthy()).toBe(true);
+      await nc.drain();
+      await bus.close();
+    } finally {
+      server.kill();
+    }
+  }, 60_000);
+});
