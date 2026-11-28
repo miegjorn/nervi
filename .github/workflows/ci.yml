@@ -125,6 +125,21 @@ jobs:
         run: helm lint helm/nervi
       - name: Render (template)
         run: helm template nervi helm/nervi -n nervi > /dev/null
+      - name: Validate rendered stream.json (parseable, required fields)
+        run: |
+          set -euo pipefail
+          helm template nervi helm/nervi -n nervi -s templates/stream-provision.yaml \
+            | yq 'select(.kind == "ConfigMap" and .metadata.name == "nervi-stream-config") | .data["stream.json"]' \
+            > /tmp/stream.json
+          jq -e '
+            (.name | type == "string" and length > 0)
+            and (.subjects | type == "array" and length > 0)
+            and (.duplicate_window | type == "number" and . > 0)
+            and (.max_age | type == "number")
+            and (.discard | . == "old" or . == "new")
+            and (.storage | . == "file" or . == "memory")
+          ' /tmp/stream.json
+          echo "stream.json OK:"; jq -c . /tmp/stream.json
       - name: Render with the SRE watcher enabled
         run: helm template nervi helm/nervi -n nervi --set watcher.enabled=true > /dev/null
 
