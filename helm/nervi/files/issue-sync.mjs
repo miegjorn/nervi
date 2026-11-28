@@ -91,5 +91,8 @@ async function main() {
   process.exit(res.failures.length ? 1 : 0);
 }
 
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+// Resolve symlinks before comparing: Kubernetes mounts ConfigMap files as symlinks, and Node
+// resolves them for import.meta.url but not for process.argv[1] (#54).
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main();

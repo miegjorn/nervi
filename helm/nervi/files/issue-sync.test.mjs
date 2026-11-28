@@ -1,6 +1,11 @@
 // Run: node --test helm/nervi/files/issue-sync.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { dateStamp, toPayload, fetchOpenIssues, sync } from './issue-sync.mjs';
 
 const issue = (n, extra = {}) => ({
@@ -60,4 +65,15 @@ test('an MCP tool error counts as a failure for that issue', async () => {
   const res = await sync({ token: 't', mcpUrl: 'http://m', stamp: 's', repositories: [{ repo: 'o/r', subject: 'occitan.issues.nervi' }] }, f);
   assert.equal(res.published, 0);
   assert.equal(res.failures.length, 1);
+});
+
+test('runs main when invoked through a symlink (ConfigMap volumes are symlinks) — regression for the main-module guard', () => {
+  const real = join(dirname(fileURLToPath(import.meta.url)), 'issue-sync.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'issue-sync-link-'));
+  const link = join(dir, 'issue-sync.mjs');
+  symlinkSync(real, link);
+  // No env: main() must run and complain, i.e. exit 2 with a message — not silently exit 0.
+  const r = spawnSync(process.execPath, [link], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /NERVI_MCP_URL and REPOSITORIES are required/);
 });
