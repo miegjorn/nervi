@@ -116,11 +116,9 @@ watcher:
 # Issue sync (#23) — daily CronJob publishing open GitHub issues to
 # occitan.issues.<repo> via nervi-mcp. Requires mcp.enabled.
 #
-# TODO(#23): the issue asks for the token to come from OpenBao
-# (occitan/github-readonly). Caissa has no initContainer-injection pattern for that —
-# workloads reach OpenBao through Gardian's auth chain — so until that wiring is
-# decided, the token is read from an existing Kubernetes Secret you create:
-#   kubectl -n <ns> create secret generic nervi-github-readonly --from-literal=token=<PAT>
+# GitHub token (decided): NO Gardian/OpenBao logic here. A human or a script creates the
+# Secret below (see README, "Issue sync"). It must be a READ-ONLY token (fine-grained PAT with
+# Issues: read-only on the listed repos) — not a broad classic `repo` token. Never commit it.
 # ---------------------------------------------------------------------------
 issueSync:
   enabled: false
