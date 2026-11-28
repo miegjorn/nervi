@@ -405,21 +405,33 @@ describe('subscribe exposes Nats-Msg-Id as msg_id', () => {
 // ---------------------------------------------------------------------------
 
 describe('#50 integration: connect before NATS is available', () => {
-  it('does not throw while NATS is down, and works once NATS comes up', async () => {
-    // Pick a port nothing listens on, then bring a broker up on it after a delay.
-    const { spawn } = await import('node:child_process');
-    const { mkdtempSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
-    const port = 4290 + Math.floor(Math.random() * 50);
-    const dir = mkdtempSync(join(tmpdir(), 'nervi-boot-'));
+  it('does not throw while NATS is unreachable, and works once it becomes reachable', async () => {
+    // No extra binary needed: put a TCP forwarder in front of the real broker (NATS_URL) and
+    // only start listening AFTER the client began connecting, so its first attempts get
+    // ECONNREFUSED — exactly what a pod starting before NATS sees.
+    const { createServer, connect: tcpConnect } = await import('node:net');
+    const target = new URL(NATS_URL.replace(/^nats:/, 'tcp:'));
+    const targetPort = Number(target.port || 4222);
+    const targetHost = target.hostname;
+
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
+    const port = (probe.address() as { port: number }).port;
+    await new Promise<void>((r) => probe.close(() => r())); // free the port: nothing listens now
+
     const url = `nats://127.0.0.1:${port}`;
-
-    // Start connecting FIRST (broker not running). It must not reject.
     const connecting = NatsBus.connect(url).then((b) => ({ b }), (e: unknown) => ({ e }));
-    await new Promise((r) => setTimeout(r, 2500));
+    await new Promise((r) => setTimeout(r, 2500)); // client is retrying against a closed port
 
-    const server = spawn('nats-server', ['-js', '-sd', dir, '-p', String(port)], { stdio: 'ignore' });
+    const sockets = new Set<import('node:net').Socket>();
+    const proxy = createServer((client) => {
+      const upstream = tcpConnect(targetPort, targetHost);
+      sockets.add(client).add(upstream);
+      client.pipe(upstream).pipe(client);
+      const end = () => { client.destroy(); upstream.destroy(); };
+      client.on('error', end); upstream.on('error', end);
+    });
+    await new Promise<void>((r) => proxy.listen(port, '127.0.0.1', r));
     try {
       const outcome = await Promise.race([
         connecting,
@@ -429,16 +441,16 @@ describe('#50 integration: connect before NATS is available', () => {
       expect('timeout' in outcome).toBe(false);
       const bus = (outcome as { b: NatsBus }).b;
 
-      // Provision the stream on this fresh broker, then publish through the bus.
-      const nc = await connect({ servers: url });
-      await nc.jetstreamManager().then((m) => m.streams.add({ name: STREAM_NAME, subjects: STREAM_SUBJECTS }));
+      const nc = await connect({ servers: NATS_URL });
+      await ensureStream(await nc.jetstreamManager());
       const res = await bus.publish('occitan.ops.boot-test', 'hello', 'info');
       expect(res.stream).toBe(STREAM_NAME);
       expect(bus.isHealthy()).toBe(true);
       await nc.drain();
       await bus.close();
     } finally {
-      server.kill();
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((r) => proxy.close(() => r()));
     }
   }, 60_000);
 });
