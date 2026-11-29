@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ValidationError, type ConsumerLag, type Qualifier, type ReceivedMessage, type SignalBus } from '../src/core.js';
-import { handleDispatchLag, handlePublish, handleSubscribe } from '../src/handlers.js';
+import { ValidationError, type ConsumerLag, type HistoryMessage, type HistoryOptions, type HistoryResult, type Qualifier, type ReceivedMessage, type SignalBus } from '../src/core.js';
+import { handleDispatchHistory, handleDispatchLag, handlePublish, handleSubscribe } from '../src/handlers.js';
 
 /** Records every publish and replays canned fetch results. */
 class FakeBus implements SignalBus {
@@ -9,6 +9,8 @@ class FakeBus implements SignalBus {
   fetchResult: ReceivedMessage[] = [];
   lagResult: ConsumerLag[] = [];
   lagQueried: string[] = [];
+  historyResult: HistoryResult = { messages: [], hasMore: false };
+  historyCalls: Array<{ subject: string; opts: HistoryOptions }> = [];
 
   async publish(subject: string, payload: string, qualifier: Qualifier, msgId?: string) {
     this.published.push({ subject, payload, qualifier, msgId });
@@ -18,6 +20,11 @@ class FakeBus implements SignalBus {
   async fetch(subject: string, consumerName: string, maxMessages: number) {
     this.fetched.push({ subject, consumerName, maxMessages });
     return this.fetchResult;
+  }
+
+  async history(subject: string, opts: HistoryOptions) {
+    this.historyCalls.push({ subject, opts });
+    return this.historyResult;
   }
 
   async consumerLag(subject: string) {
@@ -190,5 +197,74 @@ describe('handleDispatchLag', () => {
 
   it.each([undefined, '', 'Caissa', 'a.b', 'a b', 'a>', '../x'])('rejects invalid component %j', async (component) => {
     await expect(handleDispatchLag(new FakeBus(), { component })).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+describe('handleDispatchHistory', () => {
+  const NOW = Date.UTC(2026, 10, 29, 4, 0, 0);
+  const msg = (seq: number, over: Partial<HistoryMessage> = {}): HistoryMessage => ({
+    msg_id: `dispatch-caissa-${seq}-20261129`,
+    subject: 'occitan.dispatch.caissa',
+    sequence: seq,
+    published_at: new Date(NOW - (10 - seq) * 60_000).toISOString(),
+    payload: `{"task":"t${seq}"}`,
+    payload_truncated: false,
+    ...over,
+  });
+
+  it('reads occitan.dispatch.<component> from now minus since_minutes with the default bounds', async () => {
+    const bus = new FakeBus();
+    await handleDispatchHistory(bus, { component: 'caissa' }, () => NOW);
+    expect(bus.historyCalls).toEqual([
+      {
+        subject: 'occitan.dispatch.caissa',
+        opts: { sinceMs: NOW - 60 * 60_000, maxMessages: 200, maxPayloadBytes: 2000 },
+      },
+    ]);
+  });
+
+  it('honours since_minutes and max_messages', async () => {
+    const bus = new FakeBus();
+    await handleDispatchHistory(bus, { component: 'nervi', since_minutes: 15, max_messages: 7 }, () => NOW);
+    expect(bus.historyCalls[0]).toEqual({
+      subject: 'occitan.dispatch.nervi',
+      opts: { sinceMs: NOW - 15 * 60_000, maxMessages: 7, maxPayloadBytes: 2000 },
+    });
+  });
+
+  it('returns the envelope with the join keys, in the order the bus gave them', async () => {
+    const bus = new FakeBus();
+    bus.historyResult = { messages: [msg(1), msg(2, { msg_id: null })], hasMore: true };
+    const body = parse(await handleDispatchHistory(bus, { component: 'caissa', since_minutes: 30 }, () => NOW));
+    expect(body).toMatchObject({ component: 'caissa', subject: 'occitan.dispatch.caissa', since_minutes: 30, count: 2, has_more: true });
+    expect(body.messages.map((m: HistoryMessage) => [m.sequence, m.msg_id])).toEqual([
+      [1, 'dispatch-caissa-1-20261129'],
+      [2, null],
+    ]);
+    expect(Object.keys(body.messages[0]).sort()).toEqual(['msg_id', 'payload', 'payload_truncated', 'published_at', 'sequence', 'subject']);
+  });
+
+  it('reports has_more=false and count=0 for an empty window', async () => {
+    const body = parse(await handleDispatchHistory(new FakeBus(), { component: 'caissa' }, () => NOW));
+    expect(body).toMatchObject({ count: 0, has_more: false, messages: [] });
+  });
+
+  it.each([undefined, '', 'Caissa', 'a.b', 'a b', 'a>', '../x', 5])('rejects invalid component %j', async (component) => {
+    await expect(handleDispatchHistory(new FakeBus(), { component }, () => NOW)).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it.each([0, -1, 1.5, 10081, '10', NaN])('rejects invalid since_minutes %j', async (since_minutes) => {
+    await expect(handleDispatchHistory(new FakeBus(), { component: 'caissa', since_minutes }, () => NOW)).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it.each([0, -3, 2.5, 1001, '5'])('rejects invalid max_messages %j', async (max_messages) => {
+    await expect(handleDispatchHistory(new FakeBus(), { component: 'caissa', max_messages }, () => NOW)).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('accepts the documented limits (1 and 10080 minutes; 1 and 1000 messages)', async () => {
+    const bus = new FakeBus();
+    await handleDispatchHistory(bus, { component: 'caissa', since_minutes: 1, max_messages: 1 }, () => NOW);
+    await handleDispatchHistory(bus, { component: 'caissa', since_minutes: 10080, max_messages: 1000 }, () => NOW);
+    expect(bus.historyCalls).toHaveLength(2);
   });
 });

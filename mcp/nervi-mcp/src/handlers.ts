@@ -8,6 +8,9 @@
 import {
   assertComponent,
   assertConsumerName,
+  assertHistoryLimit,
+  assertSinceMinutes,
+  HISTORY_MAX_PAYLOAD_BYTES,
   DISPATCH_SUBJECT_PREFIX,
   assertMaxMessages,
   assertMsgId,
@@ -116,5 +119,41 @@ export async function handleDispatchLag(bus: SignalBus, args: DispatchLagArgs): 
     ...(consumers.length === 0
       ? { note: `No durable consumer is bound to ${subject}; delivery cannot be verified (treat dispatches as best-effort).` }
       : {}),
+  });
+}
+
+export interface DispatchHistoryArgs {
+  component?: unknown;
+  since_minutes?: unknown;
+  max_messages?: unknown;
+}
+
+/**
+ * #63: list recent dispatches on occitan.dispatch.<component> (msg_id, sequence, publish time,
+ * bounded payload) WITHOUT touching any consumer — the join input for comparing dispatches against
+ * `<component>-dispatch-ack` signals (#22). `now` is injectable for tests.
+ */
+export async function handleDispatchHistory(
+  bus: SignalBus,
+  args: DispatchHistoryArgs,
+  now: () => number = Date.now,
+): Promise<ToolResult> {
+  const component = assertComponent(args.component);
+  const sinceMinutes = assertSinceMinutes(args.since_minutes);
+  const maxMessages = assertHistoryLimit(args.max_messages);
+  const subject = `${DISPATCH_SUBJECT_PREFIX}${component}`;
+
+  const { messages, hasMore } = await bus.history(subject, {
+    sinceMs: now() - sinceMinutes * 60_000,
+    maxMessages,
+    maxPayloadBytes: HISTORY_MAX_PAYLOAD_BYTES,
+  });
+  return jsonResult({
+    component,
+    subject,
+    since_minutes: sinceMinutes,
+    count: messages.length,
+    has_more: hasMore,
+    messages,
   });
 }

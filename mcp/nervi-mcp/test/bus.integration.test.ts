@@ -454,3 +454,129 @@ describe('#50 integration: connect before NATS is available', () => {
     }
   }, 60_000);
 });
+
+// ---------------------------------------------------------------------------
+// #63: nervi_dispatch_history — read-only, must not disturb durable consumers
+// ---------------------------------------------------------------------------
+
+describe('#63 integration: NatsBus.history is read-only', () => {
+  const SUBJECT = 'occitan.dispatch.histtest';
+  const AGENT = 'histtest-agent'; // a component agent's own durable consumer
+  const BOUNDS = { maxPayloadBytes: 2000 };
+  // The broker silently drops a repeated Nats-Msg-Id inside its duplicate window (even after a purge), so
+  // every test uses ids that cannot collide with another test or a previous run.
+  const RUN = Math.random().toString(36).slice(2, 8);
+  const id = (tag: string, n: number | string) => `dispatch-histtest-${RUN}-${tag}-${n}`;
+  let nc: NatsConnection;
+  let jsm: JetStreamManager;
+  let bus: NatsBus;
+
+  const consumerState = async (name: string) => {
+    const i = await jsm.consumers.info(STREAM_NAME, name);
+    return {
+      ack_floor: i.ack_floor.stream_seq,
+      delivered: i.delivered.stream_seq,
+      num_pending: i.num_pending,
+      num_ack_pending: i.num_ack_pending,
+      num_redelivered: i.num_redelivered,
+    };
+  };
+  const consumerNames = async () => {
+    const names: string[] = [];
+    for await (const c of jsm.consumers.list(STREAM_NAME)) names.push(c.name);
+    return names.sort();
+  };
+
+  beforeAll(async () => {
+    nc = await connect({ servers: NATS_URL, name: 'nervi-history-test' });
+    jsm = await nc.jetstreamManager();
+    await ensureStream(jsm);
+    await deleteConsumer(jsm, AGENT);
+    bus = await NatsBus.connect(NATS_URL);
+  });
+
+  afterAll(async () => {
+    await deleteConsumer(jsm, AGENT);
+    await bus.close();
+    await nc.drain();
+  });
+
+  it('lists dispatches oldest-first with msg_id, sequence and publish time; absent msg_id is null', async () => {
+    await jsm.streams.purge(STREAM_NAME);
+    const seqs: number[] = [];
+    for (let i = 1; i <= 4; i++) seqs.push((await bus.publish(SUBJECT, `{"task":"t${i}"}`, 'info', id('list', i))).seq);
+    seqs.push((await bus.publish(SUBJECT, 'no-id', 'info')).seq);
+    await bus.publish('occitan.dispatch.someoneelse', 'other component', 'info'); // must not appear
+
+    const { messages, hasMore } = await bus.history(SUBJECT, { sinceMs: Date.now() - 3_600_000, maxMessages: 100, ...BOUNDS });
+    expect(hasMore).toBe(false);
+    expect(messages.map((m) => m.sequence)).toEqual(seqs);
+    expect(messages.map((m) => m.msg_id)).toEqual([1, 2, 3, 4].map((i) => id('list', i)).concat([null as unknown as string]));
+    expect(messages.every((m) => m.subject === SUBJECT)).toBe(true);
+    expect(messages[0].payload).toBe('{"task":"t1"}');
+    const t = Date.parse(messages[0].published_at);
+    expect(Math.abs(Date.now() - t)).toBeLessThan(60_000);
+  });
+
+  it('does NOT change a durable consumer (ack floor, pending, delivered, redelivered) and leaves no consumer behind', async () => {
+    await jsm.streams.purge(STREAM_NAME);
+    for (let i = 1; i <= 6; i++) await bus.publish(SUBJECT, `m${i}`, 'info', id('dur', i));
+    // A component agent's own durable consumer: 2 delivered (1 acked, 1 left ack-pending), 4 still pending.
+    await jsm.consumers.add(STREAM_NAME, { durable_name: AGENT, ack_policy: AckPolicy.Explicit, filter_subject: SUBJECT, ack_wait: 60_000_000_000 });
+    const js = nc.jetstream();
+    const agent = await js.consumers.get(STREAM_NAME, AGENT);
+    const got = await agent.fetch({ max_messages: 2, expires: 3000 });
+    let n = 0;
+    for await (const m of got) { if (n++ === 0) m.ack(); }
+    await new Promise((r) => setTimeout(r, 300));
+
+    const before = await consumerState(AGENT);
+    const namesBefore = await consumerNames();
+    expect(before).toMatchObject({ num_ack_pending: 1, num_pending: 4 });
+
+    const res = await bus.history(SUBJECT, { sinceMs: Date.now() - 3_600_000, maxMessages: 100, ...BOUNDS });
+    expect(res.messages).toHaveLength(6);
+    await new Promise((r) => setTimeout(r, 300));
+
+    expect(await consumerState(AGENT)).toEqual(before);
+    expect(await consumerNames()).toEqual(namesBefore); // the ephemeral consumer was deleted
+  });
+
+  it('is bounded: max_messages caps the result and has_more says there is more', async () => {
+    await jsm.streams.purge(STREAM_NAME);
+    for (let i = 1; i <= 6; i++) await bus.publish(SUBJECT, `m${i}`, 'info', id('cap', i));
+    const since = Date.now() - 3_600_000;
+    const capped = await bus.history(SUBJECT, { sinceMs: since, maxMessages: 3, ...BOUNDS });
+    expect(capped.messages.map((m) => m.payload)).toEqual(['m1', 'm2', 'm3']);
+    expect(capped.hasMore).toBe(true);
+    const exact = await bus.history(SUBJECT, { sinceMs: since, maxMessages: 6, ...BOUNDS });
+    expect(exact.messages).toHaveLength(6);
+    expect(exact.hasMore).toBe(false);
+  });
+
+  it('truncates each payload to the byte bound and flags it', async () => {
+    await jsm.streams.purge(STREAM_NAME);
+    await bus.publish(SUBJECT, 'x'.repeat(5000), 'info', id('trunc', 'big'));
+    await bus.publish(SUBJECT, 'small', 'info', id('trunc', 'small'));
+    const { messages } = await bus.history(SUBJECT, { sinceMs: Date.now() - 3_600_000, maxMessages: 10, maxPayloadBytes: 2000 });
+    expect(messages[0].payload).toHaveLength(2000);
+    expect(messages[0].payload_truncated).toBe(true);
+    expect(messages[1]).toMatchObject({ payload: 'small', payload_truncated: false });
+  });
+
+  it('only returns messages published at or after the start time, and returns promptly when there are none', async () => {
+    await jsm.streams.purge(STREAM_NAME);
+    await bus.publish(SUBJECT, 'old', 'info', id('since', 'old'));
+    await new Promise((r) => setTimeout(r, 1500));
+    const cutoff = Date.now();
+    await new Promise((r) => setTimeout(r, 200));
+    await bus.publish(SUBJECT, 'new', 'info', id('since', 'new'));
+    const recent = await bus.history(SUBJECT, { sinceMs: cutoff, maxMessages: 10, ...BOUNDS });
+    expect(recent.messages.map((m) => m.payload)).toEqual(['new']);
+
+    const t0 = Date.now();
+    const none = await bus.history(SUBJECT, { sinceMs: Date.now() + 60_000, maxMessages: 10, ...BOUNDS });
+    expect(none).toEqual({ messages: [], hasMore: false });
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+});

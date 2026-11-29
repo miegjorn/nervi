@@ -9,6 +9,7 @@
 import {
   AckPolicy,
   connect,
+  DeliverPolicy,
   headers as natsHeaders,
   StringCodec,
   type ConnectionOptions,
@@ -24,6 +25,9 @@ import {
   STREAM_NAME,
   SubjectBindingError,
   type ConsumerLag,
+  type HistoryMessage,
+  type HistoryOptions,
+  type HistoryResult,
   TIMESTAMP_HEADER,
   type PublishResult,
   type Qualifier,
@@ -37,6 +41,10 @@ export const DEFAULT_NATS_URL = 'nats://nervi-nats.nervi.svc.cluster.local:4222'
 
 /** How long a pull fetch waits for messages before returning what it has. */
 const FETCH_EXPIRES_MS = 5_000;
+/** How long a history read waits when fewer messages are available than requested. */
+const HISTORY_FETCH_EXPIRES_MS = 2_000;
+/** If deleting the ephemeral history consumer fails, the server drops it after this (ms). */
+const HISTORY_INACTIVE_MS = 60_000;
 
 /**
  * Extract the single filter subject a consumer is bound to. Consumers created
@@ -141,6 +149,46 @@ export class NatsBus implements SignalBus {
       m.ack();
     }
     return out;
+  }
+
+  /**
+   * #63: read-only history. Uses an EPHEMERAL ORDERED consumer — no durable name, ack policy none,
+   * memory storage, filtered to one subject, started at `sinceMs` — so it cannot advance, steal or
+   * redeliver anything on a component agent's durable consumer. It is deleted when done, and the
+   * server drops it after HISTORY_INACTIVE_MS if the delete fails.
+   */
+  async history(subject: string, opts: HistoryOptions): Promise<HistoryResult> {
+    const consumer = await this.js.consumers.get(STREAM_NAME, {
+      filterSubjects: [subject],
+      deliver_policy: DeliverPolicy.StartTime,
+      opt_start_time: new Date(opts.sinceMs).toISOString(),
+      inactive_threshold: HISTORY_INACTIVE_MS,
+    });
+    const messages: HistoryMessage[] = [];
+    try {
+      const want = opts.maxMessages + 1; // one extra tells us whether there is more
+      const batch = await consumer.fetch({ max_messages: want, expires: HISTORY_FETCH_EXPIRES_MS });
+      for await (const m of batch) {
+        const truncated = m.data.length > opts.maxPayloadBytes;
+        messages.push({
+          msg_id: m.headers?.get(MSG_ID_HEADER) || null,
+          subject: m.subject,
+          sequence: m.seq,
+          published_at: new Date(m.info.timestampNanos / 1_000_000).toISOString(),
+          payload: sc.decode(truncated ? m.data.subarray(0, opts.maxPayloadBytes) : m.data),
+          payload_truncated: truncated,
+        });
+        if (messages.length >= want || m.info.pending === 0) break; // nothing more to wait for
+      }
+    } finally {
+      try {
+        await consumer.delete();
+      } catch {
+        /* already gone, or the server will reap it after the inactive threshold */
+      }
+    }
+    const hasMore = messages.length > opts.maxMessages;
+    return { messages: hasMore ? messages.slice(0, opts.maxMessages) : messages, hasMore };
   }
 
   async consumerLag(subject: string): Promise<ConsumerLag[]> {

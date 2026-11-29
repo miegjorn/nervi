@@ -214,6 +214,60 @@ export interface ConsumerLag {
   last_acked: string | null;
 }
 
+/** Bounds for nervi_dispatch_history (#63). The OCCITAN stream keeps 7 days (10080 min). */
+export const HISTORY_DEFAULT_SINCE_MINUTES = 60;
+export const HISTORY_MAX_SINCE_MINUTES = 10_080;
+export const HISTORY_DEFAULT_MAX_MESSAGES = 200;
+export const HISTORY_MAX_MESSAGES = 1000;
+/** Each payload is cut to this many bytes (flagged with payload_truncated). */
+export const HISTORY_MAX_PAYLOAD_BYTES = 2000;
+
+/** One dispatch as listed by nervi_dispatch_history. `msg_id` and `sequence` are the join keys. */
+export interface HistoryMessage {
+  /** The Nats-Msg-Id header, or null when the publisher set none (then `sequence` is the only key). */
+  msg_id: string | null;
+  subject: string;
+  /** Stream sequence number. */
+  sequence: number;
+  /** The broker's publish timestamp, ISO-8601. */
+  published_at: string;
+  /** Payload, cut to HISTORY_MAX_PAYLOAD_BYTES. */
+  payload: string;
+  payload_truncated: boolean;
+}
+
+export interface HistoryOptions {
+  /** Only messages published at or after this instant (epoch ms). */
+  sinceMs: number;
+  maxMessages: number;
+  maxPayloadBytes: number;
+}
+
+export interface HistoryResult {
+  /** Oldest first. */
+  messages: HistoryMessage[];
+  /** True when more than `maxMessages` matched (the result was capped). */
+  hasMore: boolean;
+}
+
+/** since_minutes: an integer within 1 … HISTORY_MAX_SINCE_MINUTES (default 60). */
+export function assertSinceMinutes(value: unknown): number {
+  const n = value === undefined ? HISTORY_DEFAULT_SINCE_MINUTES : value;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > HISTORY_MAX_SINCE_MINUTES) {
+    throw new ValidationError(`since_minutes must be an integer between 1 and ${HISTORY_MAX_SINCE_MINUTES}`);
+  }
+  return n;
+}
+
+/** max_messages for the history tool: an integer within 1 … HISTORY_MAX_MESSAGES (default 200). */
+export function assertHistoryLimit(value: unknown): number {
+  const n = value === undefined ? HISTORY_DEFAULT_MAX_MESSAGES : value;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > HISTORY_MAX_MESSAGES) {
+    throw new ValidationError(`max_messages must be an integer between 1 and ${HISTORY_MAX_MESSAGES}`);
+  }
+  return n;
+}
+
 /** A message fetched from the bus, in the shape returned to the MCP caller. */
 export interface ReceivedMessage {
   sequence: number;
@@ -234,6 +288,11 @@ export interface SignalBus {
   fetch(subject: string, consumerName: string, maxMessages: number): Promise<ReceivedMessage[]>;
   /** Delivery lag of every durable consumer whose filter is exactly `subject`. */
   consumerLag(subject: string): Promise<ConsumerLag[]>;
+  /**
+   * Read-only listing of the messages on `subject` published since `opts.sinceMs`, oldest first
+   * (#63). Must not create, advance or otherwise disturb any durable consumer.
+   */
+  history(subject: string, opts: HistoryOptions): Promise<HistoryResult>;
   /** Optional liveness probe: false once the underlying connection is permanently closed. */
   isHealthy?(): boolean;
 }

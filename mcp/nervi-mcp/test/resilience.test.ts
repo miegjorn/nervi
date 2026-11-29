@@ -26,6 +26,7 @@ describe('healthResponse', () => {
     publish: async () => ({ stream: 's', seq: 1 }),
     fetch: async () => [],
     consumerLag: async () => [],
+    history: async () => ({ messages: [], hasMore: false }),
   } satisfies SignalBus;
 
   it('is 200 when the bus has no health probe (test fakes)', () => {
