@@ -67,8 +67,8 @@ mcp:
     tag: sha-7572f05 # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   port: 8080
-  # Extra Service routing to the same nervi-mcp pods under the legacy name used by
-  # deploy/ and hard-coded by consumers (Guilhem, component-agents, caissa dispatch,
+  # Extra Service routing to the same nervi-mcp pods under the legacy name used by the
+  # retired deploy/ chart and still hard-coded by consumers (Guilhem, component-agents, caissa dispatch,
   # Fondament docs): http://nervi.<ns>.svc.cluster.local:8080/mcp. Additive; set
   # enabled=false once every consumer calls nervi-mcp. (#35)
   serviceAlias:
@@ -159,7 +159,7 @@ nats:
         enabled: true
         pvc:
           enabled: true
-          # Must match the live deploy/ value (10Gi): StatefulSet volumeClaimTemplates are
+          # Matches the live cluster (10Gi, as the retired deploy/ chart had): StatefulSet volumeClaimTemplates are
           # immutable, so a different size here makes an in-place sync fail (#43). With no
           # stream byte cap (#34) this PVC is the effective storage bound.
           size: 10Gi

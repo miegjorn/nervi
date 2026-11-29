@@ -1,15 +1,9 @@
 # Migration plan: retire `deploy/`, make `helm/nervi` the canonical chart
 
-> **STATUS: PROPOSAL — nothing here has been applied.**
->
-> ## ⚠️ DO NOT DELETE `deploy/` YET
->
-> `deploy/` is what the live cluster runs. Caissa's ArgoCD app
-> (`Caissa/deploy/argocd/apps/nervi.yaml`) syncs `repoURL: miegjorn/nervi`,
-> `targetRevision: main`, **`path: deploy`**, with `automated: {prune: true, selfHeal: true}`.
-> Deleting or emptying `deploy/` on `main` while that app still points at it can make
-> ArgoCD prune the running NATS and Nervi. Repoint the app first (steps below), and only
-> then remove `deploy/`.
+> **STATUS: EXECUTED (#36).** The cutover happened: Occitan's GitOps root now deploys nervi
+> from `helm/nervi` (Application `nervi`, `helm.values`, automated prune + self-heal) and `deploy/`
+> has been removed from this repository. The text below is kept as the historical plan and
+> rationale; its "DO NOT DELETE `deploy/`" warnings applied only until the repoint.
 
 Decision (from the user): `helm/nervi` is the canonical chart; `deploy/` is retired.
 

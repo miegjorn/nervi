@@ -69,7 +69,7 @@ spec:
 {{- if .Values.mcp.serviceAlias.enabled }}
 ---
 {{/*
-Additive alias (#35): deploy/ (still what ArgoCD syncs) serves this MCP under
+Additive alias (#35): the previous chart (deploy/, retired in #36) served this MCP under
 Service "nervi"; consumers call http://nervi.<ns>.svc.cluster.local:8080/mcp. Keep that
 name resolving after a cutover to this chart. Same selector/ports as nervi-mcp.
 Disable once every consumer uses nervi-mcp.
