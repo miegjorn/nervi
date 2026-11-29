@@ -61,6 +61,12 @@ helm upgrade --install nervi ./helm/nervi -n occitan-system --create-namespace
 A post-install hook idempotently reconciles the `OCCITAN` stream against
 `helm/nervi/values.yaml`.
 
+**The NATS subchart is vendored** (`helm/nervi/charts/nats-<version>.tgz`, committed with `Chart.lock`), so
+`helm lint` / `helm template` — and ArgoCD's first render of a fresh revision — work with no network and no
+`helm dependency build`. Bump it with `helm dependency update helm/nervi` and commit the new `.tgz` and
+`Chart.lock` together; the `Chart dependencies` workflow fails if the archive is missing, differs from the
+upstream package, or no longer matches `Chart.lock`.
+
 ### Issue sync (optional, off by default)
 
 `issueSync.enabled=true` adds a daily CronJob that publishes each repo's open GitHub issues to
