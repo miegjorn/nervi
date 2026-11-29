@@ -12,7 +12,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { NatsBus } from './bus.js';
 import { QUALIFIERS, SubjectBindingError, ValidationError, type SignalBus } from './core.js';
-import { handleDispatchLag, handlePublish, handleSubscribe, type ToolResult } from './handlers.js';
+import { handleDispatchHistory, handleDispatchLag, handlePublish, handleSubscribe, type ToolResult } from './handlers.js';
 
 async function toResult(fn: () => Promise<ToolResult>): Promise<CallToolResult> {
   try {
@@ -111,6 +111,27 @@ export function buildServer(bus: SignalBus): McpServer {
       },
     },
     (args) => toResult(() => handleDispatchLag(bus, args)),
+  );
+
+  server.registerTool(
+    'nervi_dispatch_history',
+    {
+      title: 'List recent dispatches for a component (read-only)',
+      description:
+        'List recent messages on occitan.dispatch.<component>, oldest first, with msg_id (the Nats-Msg-Id ' +
+        'header, null if the publisher set none), stream sequence, broker publish time and a bounded payload. ' +
+        'Strictly read-only: it uses an ephemeral ordered consumer that is deleted afterwards, so it never ' +
+        'advances or disturbs any component agent\'s durable consumer (unlike nervi_subscribe). ' +
+        'Join key for comparing dispatches with <component>-dispatch-ack signals: msg_id, falling back to sequence. ' +
+        'Bounded: since_minutes 1-10080 (default 60), max_messages 1-1000 (default 200, has_more=true when capped), ' +
+        'payload cut to 2000 bytes (payload_truncated).',
+      inputSchema: {
+        component: z.string().describe('Component name, e.g. "caissa" (subject occitan.dispatch.caissa)'),
+        since_minutes: z.number().int().min(1).max(10080).optional().describe('Look back this many minutes (default 60)'),
+        max_messages: z.number().int().min(1).max(1000).optional().describe('Maximum messages to return (default 200)'),
+      },
+    },
+    (args) => toResult(() => handleDispatchHistory(bus, args)),
   );
 
   return server;

@@ -108,6 +108,14 @@ server. It connects to NATS via `NATS_URL`
   acked), `last_delivered`/`last_acked`, plus totals. `verifiable: false` means no durable
   consumer is bound to the subject, so delivery can't be confirmed (treat as best-effort).
   Only consumers filtered on exactly that subject are counted.
+- **`nervi_dispatch_history`** — read-only list of recent dispatches on `occitan.dispatch.<component>`
+  (for comparing them with `<component>-dispatch-ack` signals, #22). Inputs: `component`,
+  `since_minutes` (1–10080, default 60), `max_messages` (1–1000, default 200). Returns
+  `{count, has_more, messages:[{msg_id, subject, sequence, published_at, payload, payload_truncated}]}`
+  oldest first; `msg_id` is the `Nats-Msg-Id` (null if none — then `sequence` is the only join key) and
+  each payload is cut to 2000 bytes. Unlike `nervi_subscribe` it uses an **ephemeral, ordered consumer**
+  (no durable name, no ack, deleted afterwards), so it never advances or steals a component agent's own
+  durable consumer.
 
 In-cluster the server runs over Streamable HTTP (`NERVI_MCP_TRANSPORT=http`); locally it
 defaults to stdio.
