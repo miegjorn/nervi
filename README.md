@@ -51,10 +51,11 @@ A single durable JetStream stream backs all operational topics:
 ## Deploy
 
 ```sh
-# From the cluster context (namespace and release name must both be "nervi"
-# so the NATS service DNS matches the MCP default).
+# From the cluster context. The RELEASE NAME must be "nervi" (the NATS service is
+# "<release>-nats" and the chart derives nats://nervi-nats.<namespace>... from it); the
+# namespace is free (the stack runs it in "occitan-system").
 helm dependency build helm/nervi
-helm upgrade --install nervi ./helm/nervi -n nervi --create-namespace
+helm upgrade --install nervi ./helm/nervi -n occitan-system --create-namespace
 ```
 
 A post-install hook idempotently reconciles the `OCCITAN` stream against
@@ -70,7 +71,7 @@ or OpenBao logic):
 ```sh
 # Replace <READ-ONLY-TOKEN> with a real token at the shell; never commit it.
 kubectl create secret generic nervi-github-readonly \
-  --from-literal=token=<READ-ONLY-TOKEN> -n nervi
+  --from-literal=token=<READ-ONLY-TOKEN> -n <the release namespace, e.g. occitan-system>
 ```
 
 The token must be **read-only**: a fine-grained personal access token with *Issues: Read-only*

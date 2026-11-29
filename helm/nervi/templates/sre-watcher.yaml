@@ -73,6 +73,10 @@ spec:
           image: "{{ .Values.watcher.image.repository }}:{{ .Values.watcher.image.tag }}"
           imagePullPolicy: {{ .Values.watcher.image.pullPolicy }}
           env:
+            # Same derivation as nervi-mcp / the provision Job (release namespace, or mcp.natsUrl).
+            # Without this the watcher falls back to a code default pointing at namespace "nervi".
+            - name: NATS_URL
+              value: {{ include "nervi.natsUrl" . | quote }}
             - name: WATCH_NAMESPACES
               value: {{ join "," .Values.watcher.namespaces | quote }}
             - name: WATCH_LABEL_SELECTOR
