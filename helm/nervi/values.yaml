@@ -64,7 +64,7 @@ mcp:
   replicas: 1
   image:
     repository: ghcr.io/miegjorn/nervi-mcp
-    tag: sha-eb9a276 # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
+    tag: sha-948b7e7 # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   port: 8080
   # Extra Service routing to the same nervi-mcp pods under the legacy name used by the
