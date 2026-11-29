@@ -98,6 +98,11 @@ export interface WatchConfig {
   reconnectBackoffMs: number;
   /** Upper bound on the reconnect backoff (ms). */
   maxReconnectBackoffMs: number;
+  /**
+   * A stream must stay open at least this long (ms) before the reconnect backoff is reset to its
+   * base. Lines arriving does NOT count: a failing log follow can return text and close at once (#59).
+   */
+  stableStreamMs: number;
 }
 
 /** Stable identity for a pod/container stream, used as a tracking-map key. */
@@ -157,6 +162,8 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): WatchConfig {
   const reconnectBackoffMs = intEnv(env, 'WATCH_RECONNECT_BACKOFF_MS', 1_000);
   const maxReconnectBackoffMs = intEnv(env, 'WATCH_MAX_RECONNECT_BACKOFF_MS', 30_000);
 
+  const stableStreamMs = intEnv(env, 'WATCH_STABLE_STREAM_MS', 30_000);
+
   if (maxReconnectBackoffMs < reconnectBackoffMs) {
     throw new ConfigError(
       'WATCH_MAX_RECONNECT_BACKOFF_MS must be >= WATCH_RECONNECT_BACKOFF_MS',
@@ -171,6 +178,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): WatchConfig {
     pollIntervalMs,
     reconnectBackoffMs,
     maxReconnectBackoffMs,
+    stableStreamMs,
   };
 }
 

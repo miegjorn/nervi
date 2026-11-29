@@ -58,8 +58,8 @@ export interface WatcherDeps {
   logger?: Logger;
   /** Injectable abortable sleep — tests substitute a non-blocking version. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
-  /** Injectable observation clock for the no-timestamp fallback. */
-  now?: () => string;
+  /** Injectable monotonic clock in ms — tests drive stream lifetimes with it. */
+  clock?: () => number;
 }
 
 /** A single in-flight pod streaming task. */
@@ -74,7 +74,7 @@ export class LogWatcher {
   private readonly config: WatchConfig;
   private readonly logger: Logger;
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
-  private readonly now: () => string;
+  private readonly clock: () => number;
 
   /** One streaming task per tracked pod/container, keyed by podKey. */
   private readonly tasks = new Map<string, PodTask>();
@@ -85,7 +85,7 @@ export class LogWatcher {
     this.config = deps.config;
     this.logger = deps.logger ?? NOOP_LOGGER;
     this.sleep = deps.sleep ?? defaultSleep;
-    this.now = deps.now ?? (() => new Date().toISOString());
+    this.clock = deps.clock ?? Date.now;
   }
 
   /** The pods currently being tracked (test/observability hook). */
@@ -156,42 +156,67 @@ export class LogWatcher {
    * via `sinceTime`. Lines at or before the cursor are dropped so the boundary
    * line redelivered on reconnect is not emitted twice.
    *
+   * Backoff (#59): it is reset to the base ONLY when the stream stayed open for at least
+   * `stableStreamMs`. Receiving lines is not progress: when the node cannot follow logs (e.g. the
+   * kubelet's "failed to create fsnotify watcher: too many open files") the API answers with a bit
+   * of text and closes immediately, which used to reset the backoff every time and produced ~1
+   * request/s per container forever. Lines without an RFC3339 prefix are that kind of API text, not
+   * container output (we always ask for `timestamps=true`): they are never emitted to the sink,
+   * never move the cursor, and are reported as one warning per connection.
+   *
    * Public for direct unit testing; `reconcile` is the normal entry point.
    */
   async streamPod(ref: PodRef, signal: AbortSignal): Promise<void> {
     const key = podKey(ref);
     let cursor = ''; // last emitted RFC3339 timestamp; '' until the first line
     let backoff = this.config.reconnectBackoffMs;
+    const stableMs = this.config.stableStreamMs ?? 30_000;
 
     while (!signal.aborted) {
       const opts: StreamLogsOptions = cursor
         ? { sinceTime: cursor, signal }
         : { sinceSeconds: this.config.sinceSeconds, signal };
+      const openedAt = this.clock();
+      let warnedNonLog = false;
 
       try {
         for await (const raw of this.source.streamLogs(ref, opts)) {
           if (signal.aborted) break;
+          if (!raw.timestamp) {
+            // API error/status text rather than container output: don't classify it, don't count it
+            // as progress; surface it once per connection so the cause is visible.
+            if (!warnedNonLog) {
+              warnedNonLog = true;
+              this.logger.warn('log stream returned non-log text', { pod: key, text: raw.message.slice(0, 200) });
+            }
+            continue;
+          }
           // Drop the boundary line redelivered by sinceTime on reconnect.
-          if (cursor && raw.timestamp && raw.timestamp <= cursor) continue;
+          if (cursor && raw.timestamp <= cursor) continue;
 
           const line: LogLine = {
             namespace: ref.namespace,
             pod: ref.pod,
             container: ref.container,
             message: raw.message,
-            timestamp: raw.timestamp || this.now(),
+            timestamp: raw.timestamp,
           };
           await this.sink.emit(line);
-
-          if (raw.timestamp) cursor = raw.timestamp;
-          backoff = this.config.reconnectBackoffMs; // progress → reset backoff
+          cursor = raw.timestamp;
         }
       } catch (err) {
         this.logger.warn('log stream error', { pod: key, error: errMessage(err) });
       }
 
       if (signal.aborted) break;
-      this.logger.info('log stream ended — reconnecting', { pod: key, sinceTime: cursor || null });
+      const livedMs = this.clock() - openedAt;
+      if (livedMs >= stableMs) backoff = this.config.reconnectBackoffMs; // it genuinely stayed up
+      this.logger.info('log stream ended — reconnecting', {
+        pod: key,
+        sinceTime: cursor || null,
+        livedMs,
+        nextBackoffMs: backoff,
+      });
       await this.sleep(backoff, signal);
       backoff = Math.min(backoff * 2, this.config.maxReconnectBackoffMs);
     }
