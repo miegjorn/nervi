@@ -93,7 +93,7 @@ watcher:
   replicas: 1
   image:
     repository: ghcr.io/miegjorn/sre-watcher
-    tag: sha-eb9a276 # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
+    tag: sha-f108a29 # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   # Pod selection. All-empty means cluster-wide, every container.
   namespaces: [] # list of namespaces to watch; empty = all namespaces
