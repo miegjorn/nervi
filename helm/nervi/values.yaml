@@ -53,7 +53,7 @@ mcp:
   replicas: 1
   image:
     repository: ghcr.io/miegjorn/nervi-mcp
-    tag: sha-b068936 # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
+    tag: sha-c5c0a3d # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   port: 8080
   # Extra Service routing to the same nervi-mcp pods under the legacy name used by
@@ -82,7 +82,7 @@ watcher:
   replicas: 1
   image:
     repository: ghcr.io/miegjorn/sre-watcher
-    tag: sha-b068936 # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
+    tag: sha-c5c0a3d # CI pins sha-<short> here on every main build (ci.yml: pin-image-tags)
     pullPolicy: Always
   # Pod selection. All-empty means cluster-wide, every container.
   namespaces: [] # list of namespaces to watch; empty = all namespaces
