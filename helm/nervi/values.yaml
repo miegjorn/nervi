@@ -104,6 +104,9 @@ watcher:
   pollIntervalMs: 15000 # how often to re-list pods to pick up new / rotated pods
   reconnectBackoffMs: 1000 # base backoff after a log stream ends/errors
   maxReconnectBackoffMs: 30000 # cap on the reconnect backoff
+  # A stream must stay open this long (ms) before the backoff resets to its base. Receiving lines does
+  # not count: a node that cannot follow logs answers with text and closes at once (#59).
+  stableStreamMs: 30000
   # N-7 (#9): write a Farga signal for each alert published to occitan.ops.sre.alerts,
   # deduped to one per (namespace, pod, classification) per throttleSeconds. Disabled while
   # url is empty. Signals carry classification/severity/pod/namespace/timestamp only (no log excerpt).

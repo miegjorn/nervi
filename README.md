@@ -196,6 +196,7 @@ Configuration (env vars, surfaced as `watcher.*` Helm values):
 | `WATCH_POLL_INTERVAL_MS` | `watcher.pollIntervalMs` | `15000` | How often to re-list pods |
 | `WATCH_RECONNECT_BACKOFF_MS` | `watcher.reconnectBackoffMs` | `1000` | Base reconnect backoff |
 | `WATCH_MAX_RECONNECT_BACKOFF_MS` | `watcher.maxReconnectBackoffMs` | `30000` | Backoff cap |
+| `WATCH_STABLE_STREAM_MS` | `watcher.stableStreamMs` | `30000` | A stream must stay open this long before the backoff resets to its base (lines arriving do not count) |
 | `FARGA_URL` | `watcher.farga.url` | _empty = off_ | Farga base URL; with `FARGA_AUTH_TOKEN`, enables one Farga signal per published alert (N-7) |
 | `FARGA_AUTH_TOKEN` | Secret `watcher.farga.tokenSecret` (optional) | _unset_ | Bearer token (the resolved `farga_write` secret); never logged |
 | `FARGA_PROJECT` | `watcher.farga.project` | `nervi` | Farga project signals are written to |
@@ -207,6 +208,16 @@ source event's subject + timestamp). **No log excerpt is sent** (it can contain 
 excerpt stays on the alert in `occitan.ops.sre.alerts`. Writes are fire-and-forget and best effort: a
 Farga outage never affects alert publishing or log streaming, and a failed write is not retried
 within the window. Disabled unless both `FARGA_URL` and `FARGA_AUTH_TOKEN` are set.
+
+**Node host requirement — log follow needs `fs.inotify.max_user_instances >= 512` on the node host.** The
+kubelet opens an inotify instance for every `follow=true` log request. With the Linux default of 128 per
+user (shared by every kubelet/containerd/docker process running as root, e.g. several kind nodes on one
+host) the pool runs out and the kubelet answers `failed to create fsnotify watcher: too many open files`
+and closes the stream at once. The watcher backs off exponentially and warns
+(`log stream returned non-log text`), but it cannot follow logs until the limit is raised:
+`sudo sysctl -w fs.inotify.max_user_instances=512` (persist it in `/etc/sysctl.d/`). If you see a flood of
+`log stream ended — reconnecting`, check this first. Interim relief without a rebuild: raise
+`watcher.reconnectBackoffMs` (e.g. 60000) and `watcher.maxReconnectBackoffMs` (e.g. 300000).
 
 The watcher ships **disabled by default** (`watcher.enabled=false`): until a
 classification consumer (N-6) is in place it only emits to its own stdout. Enable it with

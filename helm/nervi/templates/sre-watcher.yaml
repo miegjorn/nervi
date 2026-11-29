@@ -91,6 +91,8 @@ spec:
               value: {{ .Values.watcher.reconnectBackoffMs | quote }}
             - name: WATCH_MAX_RECONNECT_BACKOFF_MS
               value: {{ .Values.watcher.maxReconnectBackoffMs | quote }}
+            - name: WATCH_STABLE_STREAM_MS
+              value: {{ .Values.watcher.stableStreamMs | quote }}
             {{- if .Values.watcher.farga.url }}
             # N-7 (#9): one deduped Farga signal per published alert. The token is the
             # resolved farga_write secret, mounted from a Secret this chart does not create;

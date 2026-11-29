@@ -16,6 +16,7 @@ const CONFIG: WatchConfig = {
   pollIntervalMs: 1,
   reconnectBackoffMs: 1,
   maxReconnectBackoffMs: 4,
+  stableStreamMs: 30_000,
 };
 
 /** A sleep that always yields to the event loop and never blocks on real time. */
@@ -36,6 +37,8 @@ class FakePodSource implements PodSource {
   targetScript: PodRef[][];
   episodes = new Map<string, RawLogLine[][]>();
   streamCalls: Array<{ ref: PodRef; opts: StreamLogsOptions }> = [];
+  /** Called with the 0-based stream index when a stream starts (e.g. to advance a fake clock). */
+  onStream?: (index: number) => void;
 
   constructor(targets: PodRef[][]) {
     this.targetScript = targets;
@@ -46,6 +49,7 @@ class FakePodSource implements PodSource {
   }
 
   async *streamLogs(ref: PodRef, opts: StreamLogsOptions): AsyncIterable<RawLogLine> {
+    this.onStream?.(this.streamCalls.length);
     this.streamCalls.push({ ref, opts: { ...opts } });
     const batch = this.episodes.get(podKey(ref))?.shift();
     if (batch) {
@@ -92,22 +96,97 @@ describe('LogWatcher.streamPod', () => {
     ]);
   });
 
-  it('falls back to the observation clock when a line has no timestamp', async () => {
+  it('never emits a line without a timestamp (the log API error text) and warns once per connection', async () => {
     const source = new FakePodSource([[POD]]);
-    source.episodes.set(podKey(POD), [[{ timestamp: '', message: 'no-ts' }]]);
+    source.episodes.set(podKey(POD), [
+      [
+        { timestamp: '', message: 'failed to create fsnotify watcher: too many open files' },
+        { timestamp: '', message: 'another non-log line' },
+      ],
+    ]);
     const controller = new AbortController();
-    const sink = new RecordingSink(() => controller.abort());
+    const sink = new RecordingSink();
+    const warns: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+    const logger = { info() {}, error() {}, warn: (msg: string, meta?: Record<string, unknown>) => warns.push({ msg, meta }) };
 
     const watcher = new LogWatcher({
       source,
       sink,
       config: CONFIG,
-      sleep: fastSleep,
-      now: () => 'CLOCK',
+      logger,
+      sleep: async () => controller.abort(), // stop after the first connection
     });
     await watcher.streamPod(POD, controller.signal);
 
-    expect(sink.lines[0].timestamp).toBe('CLOCK');
+    expect(sink.lines).toHaveLength(0); // never fed to the classifier
+    const nonLog = warns.filter((w) => w.msg === 'log stream returned non-log text');
+    expect(nonLog).toHaveLength(1); // once per connection, not once per line
+    expect(String(nonLog[0].meta?.text)).toContain('fsnotify');
+  });
+
+  it('backs off exponentially to the max when streams end immediately, even if they return non-log text', async () => {
+    const source = new FakePodSource([[POD]]);
+    const err = { timestamp: '', message: 'failed to create fsnotify watcher: too many open files' };
+    source.episodes.set(podKey(POD), Array.from({ length: 7 }, () => [err]));
+    const controller = new AbortController();
+    const sleeps: number[] = [];
+    const watcher = new LogWatcher({
+      source,
+      sink: new RecordingSink(),
+      config: { ...CONFIG, reconnectBackoffMs: 1000, maxReconnectBackoffMs: 8000 },
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        if (sleeps.length >= 7) controller.abort();
+      },
+    });
+    await watcher.streamPod(POD, controller.signal);
+    expect(sleeps).toEqual([1000, 2000, 4000, 8000, 8000, 8000, 8000]);
+  });
+
+  it('does not reset the backoff just because log lines arrived on a short-lived stream', async () => {
+    const source = new FakePodSource([[POD]]);
+    // every connection returns one real, newer timestamped line and then closes at once
+    source.episodes.set(
+      podKey(POD),
+      Array.from({ length: 5 }, (_, i) => [{ timestamp: `2026-01-01T00:00:0${i}.000000000Z`, message: `line ${i}` }]),
+    );
+    const controller = new AbortController();
+    const sleeps: number[] = [];
+    const watcher = new LogWatcher({
+      source,
+      sink: new RecordingSink(),
+      config: { ...CONFIG, reconnectBackoffMs: 1000, maxReconnectBackoffMs: 8000 },
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        if (sleeps.length >= 5) controller.abort();
+      },
+    });
+    await watcher.streamPod(POD, controller.signal);
+    expect(sleeps).toEqual([1000, 2000, 4000, 8000, 8000]);
+  });
+
+  it('resets the backoff to the base only after a stream has stayed open for the stable threshold', async () => {
+    let t = 0;
+    const source = new FakePodSource([[POD]]);
+    const lived = [0, 0, 60_000, 0, 0]; // how long (fake ms) each connection stays open
+    source.onStream = (i) => {
+      t += lived[i] ?? 0;
+    };
+    const controller = new AbortController();
+    const sleeps: number[] = [];
+    const watcher = new LogWatcher({
+      source,
+      sink: new RecordingSink(),
+      config: { ...CONFIG, reconnectBackoffMs: 1000, maxReconnectBackoffMs: 8000, stableStreamMs: 30_000 },
+      clock: () => t,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        if (sleeps.length >= 5) controller.abort();
+      },
+    });
+    await watcher.streamPod(POD, controller.signal);
+    // two instant failures (1000, 2000), then a 60 s stream -> reset to base (1000), then it grows again
+    expect(sleeps).toEqual([1000, 2000, 1000, 2000, 4000]);
   });
 
   it('resumes after a dropped stream using sinceTime and dedups the boundary line', async () => {

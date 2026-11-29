@@ -44,6 +44,12 @@ describe('parseLogLine', () => {
 });
 
 describe('parseConfig', () => {
+  it('stable-stream threshold defaults to 30 s and is configurable (WATCH_STABLE_STREAM_MS)', () => {
+    expect(parseConfig({}).stableStreamMs).toBe(30_000);
+    expect(parseConfig({ WATCH_STABLE_STREAM_MS: '5000' }).stableStreamMs).toBe(5000);
+    expect(() => parseConfig({ WATCH_STABLE_STREAM_MS: 'abc' })).toThrow();
+  });
+
   it('applies defaults on an empty environment', () => {
     const cfg = parseConfig({});
     expect(cfg).toEqual({
@@ -54,6 +60,7 @@ describe('parseConfig', () => {
       pollIntervalMs: 15000,
       reconnectBackoffMs: 1000,
       maxReconnectBackoffMs: 30000,
+      stableStreamMs: 30000,
     });
   });
 
