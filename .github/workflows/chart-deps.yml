@@ -1,0 +1,43 @@
+name: Chart dependencies
+
+# The NATS subchart archive is committed (helm/nervi/charts/*.tgz, #61) so a fresh revision renders
+# with no network. This workflow proves that, and that the vendored archive has not drifted from
+# Chart.lock / upstream. It is deliberately NOT part of ci.yml: ci.yml is an image input, and editing
+# it would rebuild the images and roll pods for a chart-only change.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &chart_paths
+      - helm/nervi/Chart.yaml
+      - helm/nervi/Chart.lock
+      - helm/nervi/charts/**
+      - .github/scripts/check-vendored-subcharts.sh
+      - .github/workflows/chart-deps.yml
+      - .gitignore
+  pull_request:
+    paths: *chart_paths
+
+permissions:
+  contents: read
+
+jobs:
+  vendored-subchart:
+    name: Vendored subchart (renders offline, matches upstream)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      # No `helm repo add`, no `helm dependency build`: exactly what ArgoCD's first `helm template`
+      # sees on a fresh revision.
+      - name: Lint and template from the committed files only
+        run: |
+          helm lint helm/nervi
+          helm template nervi helm/nervi -n occitan-system > /dev/null
+          helm template nervi helm/nervi -n occitan-system \
+            --set watcher.enabled=true --set issueSync.enabled=true \
+            --set stream.farga.url=http://farga.occitan-system.svc.cluster.local:7500 > /dev/null
+      - name: Vendored archive is present and byte-identical to upstream
+        run: bash .github/scripts/check-vendored-subcharts.sh

@@ -7,8 +7,9 @@ dist/
 *.log
 npm-debug.log*
 
-# Helm — downloaded subchart archives (Chart.lock is committed for reproducibility)
-helm/nervi/charts/
+# Helm — the NATS subchart archive IS committed (helm/nervi/charts/nats-<ver>.tgz, #61) together with
+# Chart.lock, so a fresh checkout renders with no network. Refresh both together:
+#   helm dependency update helm/nervi && git add helm/nervi/Chart.lock helm/nervi/charts
 
 # Env / local
 .env
