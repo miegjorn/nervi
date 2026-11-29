@@ -45,6 +45,18 @@ stream:
   duplicateWindowSeconds: 3600 # 1 hour (was 120 s)
   # nats-box image used to run the natscli provisioning job.
   provisionImage: natsio/nats-box:0.18.0
+  # Best-effort Farga signal when the provisioning Job finishes (#20 b). Disabled while
+  # url is empty. The Job never fails because of the signal. The token is NOT created
+  # by this chart: Caissa's minter puts the resolved farga_write secret in this Secret.
+  # If the Secret/key is missing the signal is skipped silently. Runs in the nervi-mcp
+  # image (mcp.image), so that image must be pullable even when mcp.enabled=false.
+  farga:
+    url: "" # e.g. http://farga.occitan-system.svc.cluster.local:7500
+    project: nervi
+    tokenSecret:
+      name: farga-write-token
+      key: token
+
 # ---------------------------------------------------------------------------
 # Nèrvi MCP server (nervi_publish / nervi_subscribe) — ClusterIP only.
 # ---------------------------------------------------------------------------

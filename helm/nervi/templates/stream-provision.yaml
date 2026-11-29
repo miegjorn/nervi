@@ -38,6 +38,48 @@ data:
       "deny_purge": false,
       "allow_rollup_hdrs": false
     }
+{{- /*
+Shared reconcile logic (POSIX sh, runs in nats-box). Defines reconcile(), which waits
+for NATS, then creates or updates the stream from /etc/nervi/stream.json, and sets
+RESULT=created|updated. Returns non-zero if the stream could not be reconciled.
+*/}}
+{{- define "nervi.streamReconcile" }}
+reconcile() {
+  echo "Waiting for NATS at $NATS_URL ..."
+  until nats rtt >/dev/null 2>&1; do
+    echo "  ...not ready yet"; sleep 3;
+  done
+  echo "NATS reachable. Reconciling stream {{ .Values.stream.name }}."
+  if nats stream info {{ .Values.stream.name }} >/dev/null 2>&1; then
+    nats stream update {{ .Values.stream.name }} --config /etc/nervi/stream.json -f || return 1
+    RESULT=updated
+  else
+    nats stream add {{ .Values.stream.name }} --config /etc/nervi/stream.json || return 1
+    RESULT=created
+  fi
+}
+{{- end }}
+{{- if .Values.stream.farga.url }}
+---
+{{/*
+Best-effort Farga signal (#20 b): the script runs in the Job's main container after
+the reconcile init container. Only rendered when stream.farga.url is set.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nervi-farga-signal-script
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "nervi.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+data:
+  farga-signal.mjs: |
+{{ .Files.Get "files/farga-signal.mjs" | indent 4 }}
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -62,6 +104,73 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- if .Values.stream.farga.url }}
+      # Farga signal enabled: reconcile in an init container (records its outcome),
+      # then a small Node container sends the best-effort signal and exits non-zero
+      # only if the stream could not be reconciled.
+      initContainers:
+        - name: provision
+          image: {{ .Values.stream.provisionImage | quote }}
+          env:
+            - name: NATS_URL
+              value: {{ include "nervi.natsUrl" . | quote }}
+          volumeMounts:
+            - name: stream-config
+              mountPath: /etc/nervi
+            - name: status
+              mountPath: /status
+          command:
+            - sh
+            - -c
+            - |
+              {{- include "nervi.streamReconcile" . | nindent 14 }}
+              RESULT=failed
+              if reconcile; then :; else RESULT=failed; fi
+              echo "$RESULT" > /status/result
+              echo "Stream {{ .Values.stream.name }}: $RESULT."
+              # Outcome is reported (and the Job failed) by the next container.
+              exit 0
+      containers:
+        - name: farga-signal
+          image: "{{ .Values.mcp.image.repository }}:{{ .Values.mcp.image.tag }}"
+          imagePullPolicy: {{ .Values.mcp.image.pullPolicy }}
+          command: ["node", "/scripts/farga-signal.mjs"]
+          env:
+            - name: FARGA_URL
+              value: {{ .Values.stream.farga.url | quote }}
+            - name: FARGA_PROJECT
+              value: {{ .Values.stream.farga.project | quote }}
+            - name: SIGNAL_SOURCE
+              value: "nervi-stream-provision"
+            - name: STREAM_NAME
+              value: {{ .Values.stream.name | quote }}
+            - name: STATUS_FILE
+              value: /status/result
+            # Optional: if the Secret/key is absent the variable is simply unset and the
+            # signal is skipped silently. The value is the resolved farga_write secret.
+            - name: FARGA_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.stream.farga.tokenSecret.name | quote }}
+                  key: {{ .Values.stream.farga.tokenSecret.key | quote }}
+                  optional: true
+          volumeMounts:
+            - name: status
+              mountPath: /status
+              readOnly: true
+            - name: farga-signal-script
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: stream-config
+          configMap:
+            name: nervi-stream-config
+        - name: status
+          emptyDir: {}
+        - name: farga-signal-script
+          configMap:
+            name: nervi-farga-signal-script
+{{- else }}
       containers:
         - name: provision
           image: {{ .Values.stream.provisionImage | quote }}
@@ -76,19 +185,11 @@ spec:
             - -c
             - |
               set -e
-              echo "Waiting for NATS at $NATS_URL ..."
-              until nats rtt >/dev/null 2>&1; do
-                echo "  ...not ready yet"; sleep 3;
-              done
-              echo "NATS reachable. Reconciling stream {{ .Values.stream.name }}."
-              if nats stream info {{ .Values.stream.name }} >/dev/null 2>&1; then
-                nats stream update {{ .Values.stream.name }} --config /etc/nervi/stream.json -f
-                echo "Stream updated."
-              else
-                nats stream add {{ .Values.stream.name }} --config /etc/nervi/stream.json
-                echo "Stream created."
-              fi
+              {{- include "nervi.streamReconcile" . | nindent 14 }}
+              reconcile
+              echo "Stream $RESULT."
       volumes:
         - name: stream-config
           configMap:
             name: nervi-stream-config
+{{- end }}
