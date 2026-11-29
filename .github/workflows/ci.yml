@@ -209,7 +209,7 @@ jobs:
   # actually deploys (with `latest` the manifest never changes and ArgoCD never rolls the pod).
   # Same convention as Farga's `update-caissa` job (yq edit, sha-${GITHUB_SHA:0:7}, "Occitan CI"
   # identity, "chore(<svc>): deploy sha-…", no-op when unchanged) — except the chart lives in
-  # this repo, so the bump is a bot commit here. Only helm/nervi is pinned; deploy/ is untouched.
+  # this repo, so the bump is a bot commit here. Only helm/nervi is pinned.
   pin-image-tags:
     name: Pin sha image tags in helm/nervi/values.yaml
     runs-on: ubuntu-latest
