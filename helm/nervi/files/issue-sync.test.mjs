@@ -1,6 +1,11 @@
 // Run: node --test helm/nervi/files/issue-sync.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { dateStamp, toPayload, fetchOpenIssues, sync } from './issue-sync.mjs';
 
 const issue = (n, extra = {}) => ({
@@ -60,4 +65,42 @@ test('an MCP tool error counts as a failure for that issue', async () => {
   const res = await sync({ token: 't', mcpUrl: 'http://m', stamp: 's', repositories: [{ repo: 'o/r', subject: 'occitan.issues.nervi' }] }, f);
   assert.equal(res.published, 0);
   assert.equal(res.failures.length, 1);
+});
+
+test('without a token no Authorization header is sent (public repos, unauthenticated)', async () => {
+  const seen = [];
+  const f = async (url, opts) => { seen.push(opts.headers); return json([issue(1)]); };
+  const got = await fetchOpenIssues('o/r', undefined, f);
+  assert.deepEqual(got.map((i) => i.number), [1]);
+  assert.equal('authorization' in seen[0], false);
+  assert.equal(seen[0].accept, 'application/vnd.github+json');
+  // empty string behaves like no token
+  await fetchOpenIssues('o/r', '', f);
+  assert.equal('authorization' in seen[1], false);
+});
+
+test('unauthenticated: a private repo 404 is isolated per repo and other repos still sync', async () => {
+  const published = [];
+  const f = async (url, opts) => {
+    if (url.includes('api.github.com/repos/priv/')) return { ok: false, status: 404, headers: { get: () => null }, text: async () => 'Not Found' };
+    if (url.includes('api.github.com')) return json([issue(9)]);
+    published.push(JSON.parse(opts.body).params.arguments);
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ result: { isError: false } }) };
+  };
+  const res = await sync({ token: undefined, mcpUrl: 'http://m', stamp: 's', repositories: [{ repo: 'priv/x', subject: 'occitan.issues.priv' }, { repo: 'o/pub', subject: 'occitan.issues.pub' }] }, f);
+  assert.equal(res.published, 1);
+  assert.equal(res.failures.length, 1);
+  assert.equal(res.failures[0].repo, 'priv/x');
+  assert.equal(published[0].subject, 'occitan.issues.pub');
+});
+
+test('runs main when invoked through a symlink (ConfigMap volumes are symlinks) — regression for the main-module guard', () => {
+  const real = join(dirname(fileURLToPath(import.meta.url)), 'issue-sync.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'issue-sync-link-'));
+  const link = join(dir, 'issue-sync.mjs');
+  symlinkSync(real, link);
+  // No env: main() must run and complain, i.e. exit 2 with a message — not silently exit 0.
+  const r = spawnSync(process.execPath, [link], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /NERVI_MCP_URL and REPOSITORIES are required/);
 });

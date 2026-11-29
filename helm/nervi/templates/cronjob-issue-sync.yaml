@@ -60,8 +60,7 @@ spec:
                       name: {{ .Values.issueSync.githubTokenSecret.name | quote }}
                       key: {{ .Values.issueSync.githubTokenSecret.key | quote }}
                       # Optional: if the Secret is absent GITHUB_TOKEN stays unset and the script
-                      # exits 2 with a clear message (visible failed Job), instead of the pod
-                      # hanging in CreateContainerConfigError.
+                      # runs unauthenticated (public repos only, 60 requests/hour per IP).
                       optional: true
               volumeMounts:
                 - name: script
