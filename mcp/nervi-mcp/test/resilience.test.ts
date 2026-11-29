@@ -15,6 +15,10 @@ describe('natsConnectOptions', () => {
     expect(opts.maxReconnectAttempts).toBe(-1);
     expect(opts.servers).toBe('nats://x:4222');
   });
+
+  it('keeps retrying the FIRST connection instead of failing when NATS is not up yet (#50)', () => {
+    expect(natsConnectOptions('nats://x:4222').waitOnFirstConnect).toBe(true);
+  });
 });
 
 describe('healthResponse', () => {

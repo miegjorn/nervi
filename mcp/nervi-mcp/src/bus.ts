@@ -62,6 +62,9 @@ export function natsConnectOptions(url: string): ConnectionOptions {
     name: 'nervi-mcp',
     maxReconnectAttempts: -1,
     reconnectTimeWait: 2_000,
+    // Also retry the FIRST connection: when the pod starts before NATS is ready, a refused
+    // first connect used to throw and crash-loop the pod (#50).
+    waitOnFirstConnect: true,
   };
 }
 
@@ -82,7 +85,9 @@ export class NatsBus implements SignalBus {
   static async connect(url: string = process.env.NATS_URL ?? DEFAULT_NATS_URL): Promise<NatsBus> {
     const nc = await connect(natsConnectOptions(url));
     const js = nc.jetstream();
-    const jsm = await nc.jetstreamManager();
+    // checkAPI:false — don't call the JetStream account API at connect (it fails while the
+    // connection is still being established); calls are made lazily on first use.
+    const jsm = await nc.jetstreamManager({ checkAPI: false });
     return new NatsBus(nc, js, jsm);
   }
 

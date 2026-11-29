@@ -399,3 +399,58 @@ describe('subscribe exposes Nats-Msg-Id as msg_id', () => {
     ]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// #50: nervi-mcp must survive starting before NATS is up
+// ---------------------------------------------------------------------------
+
+describe('#50 integration: connect before NATS is available', () => {
+  it('does not throw while NATS is unreachable, and works once it becomes reachable', async () => {
+    // No extra binary needed: put a TCP forwarder in front of the real broker (NATS_URL) and
+    // only start listening AFTER the client began connecting, so its first attempts get
+    // ECONNREFUSED — exactly what a pod starting before NATS sees.
+    const { createServer, connect: tcpConnect } = await import('node:net');
+    const target = new URL(NATS_URL.replace(/^nats:/, 'tcp:'));
+    const targetPort = Number(target.port || 4222);
+    const targetHost = target.hostname;
+
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
+    const port = (probe.address() as { port: number }).port;
+    await new Promise<void>((r) => probe.close(() => r())); // free the port: nothing listens now
+
+    const url = `nats://127.0.0.1:${port}`;
+    const connecting = NatsBus.connect(url).then((b) => ({ b }), (e: unknown) => ({ e }));
+    await new Promise((r) => setTimeout(r, 2500)); // client is retrying against a closed port
+
+    const sockets = new Set<import('node:net').Socket>();
+    const proxy = createServer((client) => {
+      const upstream = tcpConnect(targetPort, targetHost);
+      sockets.add(client).add(upstream);
+      client.pipe(upstream).pipe(client);
+      const end = () => { client.destroy(); upstream.destroy(); };
+      client.on('error', end); upstream.on('error', end);
+    });
+    await new Promise<void>((r) => proxy.listen(port, '127.0.0.1', r));
+    try {
+      const outcome = await Promise.race([
+        connecting,
+        new Promise<{ timeout: true }>((r) => setTimeout(() => r({ timeout: true }), 20_000)),
+      ]);
+      expect('e' in outcome ? String((outcome as { e: unknown }).e) : '').toBe('');
+      expect('timeout' in outcome).toBe(false);
+      const bus = (outcome as { b: NatsBus }).b;
+
+      const nc = await connect({ servers: NATS_URL });
+      await ensureStream(await nc.jetstreamManager());
+      const res = await bus.publish('occitan.ops.boot-test', 'hello', 'info');
+      expect(res.stream).toBe(STREAM_NAME);
+      expect(bus.isHealthy()).toBe(true);
+      await nc.drain();
+      await bus.close();
+    } finally {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((r) => proxy.close(() => r()));
+    }
+  }, 60_000);
+});
