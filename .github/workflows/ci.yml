@@ -137,6 +137,7 @@ jobs:
             and (.duplicate_window | type == "number" and . > 0)
             and (.max_age | type == "number")
             and (.discard | . == "old" or . == "new")
+            and (if .discard == "old" then (.discard_new_per_subject | not) else true end)
             and (.storage | . == "file" or . == "memory")
           ' /tmp/stream.json
           echo "stream.json OK:"; jq -c . /tmp/stream.json

@@ -43,7 +43,13 @@ stream:
   duplicateWindowSeconds: 3600    # broker-side dedup window: 1 hour (was 2 minutes)
 ```
 
-**`discard_new_per_subject: true`** — When a subject already holds
+> **Superseded in part by #65:** the chart now ships `discard: old` and
+> `discardNewPerSubject: false`. Rejecting publishes on a full subject also blocked the SRE alert
+> subjects (`occitan.ops.sre.alerts` reached 911/1000), so the oldest message of a full subject is now
+> evicted instead. The per-subject cap (1000) still bounds growth; the back-pressure described below no
+> longer applies. The `duplicate_window` decision is unchanged.
+
+**`discard_new_per_subject: true`** (original decision) — When a subject already holds
 `max_msgs_per_subject` messages, new publishes are rejected rather than evicting
 the oldest message. This prevents a dispatch subject from silently growing unbounded
 under a dispatch storm and provides back-pressure to the publisher rather than data
